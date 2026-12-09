@@ -1,0 +1,49 @@
+# Boss Audio
+
+Boss Audio is a macOS menu-bar mixer that gives each app its own volume and mute.
+
+## Language
+
+**App**:
+A user-facing macOS application as shown in the mixer, grouping every audio process it owns, including helpers.
+_Avoid_: Application, program, client
+
+**Audio Process**:
+A Core Audio process object that sends audio to an output; one app may own several.
+_Avoid_: PID, stream
+
+**Audible**:
+An app that is currently producing output, and therefore has a channel and a row in the mixer.
+_Avoid_: Playing, active, running
+
+**Tap**:
+The system object that copies a single app's output audio.
+_Avoid_: Capture, hook, stream
+
+**Aggregate Device**:
+A private device that combines taps with a real output device so the mixer can read and replay audio. It is not installed system-wide.
+_Avoid_: Virtual device, driver, loopback
+
+**Channel**:
+One app's tap together with its volume and mute setting.
+_Avoid_: Strip, track, fader
+
+**Mixer**:
+The full set of channels, shown in the menu-bar panel.
+_Avoid_: Dashboard, board
+
+**Volume**:
+An app's user-facing level from 0% to 100%, where 100% is the app's original level.
+_Avoid_: Gain, level, loudness, boost
+
+**Master**:
+The single channel whose volume and mute apply to every app at once.
+_Avoid_: System volume, global volume
+
+**System Volume**:
+macOS's own output level, which is separate from the mixer and its Master.
+_Avoid_: Master, global volume
+
+**Pause Control**:
+The master switch that stops the mixer reading every tap, restoring each app's direct output.
+_Avoid_: Bypass, disable, off
