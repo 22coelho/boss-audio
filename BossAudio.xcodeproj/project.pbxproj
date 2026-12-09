@@ -1,0 +1,392 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000000000000000000030 /* AudioBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001B /* AudioBackend.swift */; };
+		AA0000000000000000000031 /* PermissionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001C /* PermissionState.swift */; };
+		AA0000000000000000000032 /* Mixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001D /* Mixer.swift */; };
+		AA0000000000000000000033 /* SystemSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001E /* SystemSettings.swift */; };
+		AA0000000000000000000034 /* CoreAudioSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001F /* CoreAudioSupport.swift */; };
+		AA0000000000000000000035 /* PermissionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000020 /* PermissionProbe.swift */; };
+		AA0000000000000000000036 /* CoreAudioBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000021 /* CoreAudioBackend.swift */; };
+		AA0000000000000000000037 /* MixerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000022 /* MixerPanel.swift */; };
+		AA0000000000000000000038 /* BossAudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000023 /* BossAudioApp.swift */; };
+		AA0000000000000000000040 /* MixerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000024 /* MixerTests.swift */; };
+		AA0000000000000000000041 /* Mixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001D /* Mixer.swift */; };
+		AA0000000000000000000042 /* PermissionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001C /* PermissionState.swift */; };
+		AA0000000000000000000043 /* AudioBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001B /* AudioBackend.swift */; };
+		AA0000000000000000000044 /* SystemSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001E /* SystemSettings.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA0000000000000000000006 /* BossAudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BossAudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000007 /* BossAudioTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BossAudioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA000000000000000000001A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA000000000000000000001B /* AudioBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioBackend.swift; sourceTree = "<group>"; };
+		AA000000000000000000001C /* PermissionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionState.swift; sourceTree = "<group>"; };
+		AA000000000000000000001D /* Mixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mixer.swift; sourceTree = "<group>"; };
+		AA000000000000000000001E /* SystemSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSettings.swift; sourceTree = "<group>"; };
+		AA000000000000000000001F /* CoreAudioSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAudioSupport.swift; sourceTree = "<group>"; };
+		AA0000000000000000000020 /* PermissionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionProbe.swift; sourceTree = "<group>"; };
+		AA0000000000000000000021 /* CoreAudioBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAudioBackend.swift; sourceTree = "<group>"; };
+		AA0000000000000000000022 /* MixerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerPanel.swift; sourceTree = "<group>"; };
+		AA0000000000000000000023 /* BossAudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BossAudioApp.swift; sourceTree = "<group>"; };
+		AA0000000000000000000024 /* MixerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA0000000000000000000015 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000018 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000008 /* BossAudio */,
+				AA0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000006 /* BossAudio.app */,
+				AA0000000000000000000007 /* BossAudioTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000008 /* BossAudio */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000009 /* Sources */,
+				AA000000000000000000000A /* Tests */,
+				AA000000000000000000001A /* Info.plist */,
+			);
+			path = app;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000009 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				AA000000000000000000001B /* AudioBackend.swift */,
+				AA000000000000000000001C /* PermissionState.swift */,
+				AA000000000000000000001D /* Mixer.swift */,
+				AA000000000000000000001E /* SystemSettings.swift */,
+				AA000000000000000000001F /* CoreAudioSupport.swift */,
+				AA0000000000000000000020 /* PermissionProbe.swift */,
+				AA0000000000000000000021 /* CoreAudioBackend.swift */,
+				AA0000000000000000000022 /* MixerPanel.swift */,
+				AA0000000000000000000023 /* BossAudioApp.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		AA000000000000000000000A /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000024 /* MixerTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA0000000000000000000004 /* BossAudio */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA000000000000000000000B /* Build configuration list for PBXNativeTarget "BossAudio" */;
+			buildPhases = (
+				AA0000000000000000000014 /* Sources */,
+				AA0000000000000000000015 /* Frameworks */,
+				AA0000000000000000000016 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BossAudio;
+			productName = BossAudio;
+			productReference = AA0000000000000000000006 /* BossAudio.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AA0000000000000000000005 /* BossAudioTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA000000000000000000000C /* Build configuration list for PBXNativeTarget "BossAudioTests" */;
+			buildPhases = (
+				AA0000000000000000000017 /* Sources */,
+				AA0000000000000000000018 /* Frameworks */,
+				AA0000000000000000000019 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BossAudioTests;
+			productName = BossAudioTests;
+			productReference = AA0000000000000000000007 /* BossAudioTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					AA0000000000000000000004 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					AA0000000000000000000005 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = AA000000000000000000000D /* Build configuration list for PBXProject "BossAudio" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA0000000000000000000002;
+			productRefGroup = AA0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA0000000000000000000004 /* BossAudio */,
+				AA0000000000000000000005 /* BossAudioTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA0000000000000000000016 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000019 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA0000000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000030 /* AudioBackend.swift in Sources */,
+				AA0000000000000000000031 /* PermissionState.swift in Sources */,
+				AA0000000000000000000032 /* Mixer.swift in Sources */,
+				AA0000000000000000000033 /* SystemSettings.swift in Sources */,
+				AA0000000000000000000034 /* CoreAudioSupport.swift in Sources */,
+				AA0000000000000000000035 /* PermissionProbe.swift in Sources */,
+				AA0000000000000000000036 /* CoreAudioBackend.swift in Sources */,
+				AA0000000000000000000037 /* MixerPanel.swift in Sources */,
+				AA0000000000000000000038 /* BossAudioApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000017 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000040 /* MixerTests.swift in Sources */,
+				AA0000000000000000000041 /* Mixer.swift in Sources */,
+				AA0000000000000000000042 /* PermissionState.swift in Sources */,
+				AA0000000000000000000043 /* AudioBackend.swift in Sources */,
+				AA0000000000000000000044 /* SystemSettings.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AA000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		AA0000000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = app/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.coelho22.boss-audio;
+				PRODUCT_NAME = BossAudio;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = app/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.coelho22.boss-audio;
+				PRODUCT_NAME = BossAudio;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		AA0000000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.coelho22.boss-audio.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "";
+			};
+			name = Debug;
+		};
+		AA0000000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@loader_path/../Frameworks",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.coelho22.boss-audio.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_HOST = "";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA000000000000000000000B /* Build configuration list for PBXNativeTarget "BossAudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000010 /* Debug */,
+				AA0000000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA000000000000000000000C /* Build configuration list for PBXNativeTarget "BossAudioTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000012 /* Debug */,
+				AA0000000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA000000000000000000000D /* Build configuration list for PBXProject "BossAudio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA000000000000000000000E /* Debug */,
+				AA000000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA0000000000000000000001 /* Project object */;
+}

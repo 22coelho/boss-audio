@@ -16,6 +16,14 @@ _Avoid_: PID, stream
 An app that is currently producing output, and therefore has a channel and a row in the mixer.
 _Avoid_: Playing, active, running
 
+**Permission**:
+macOS's System Audio Recording grant that lets Boss Audio read an app's output.
+_Avoid_: Access, authorization
+
+**Permission Probe**:
+A private, non-muting Tap that proves Permission is working by observing audio; it writes silence to its own Aggregate Device.
+_Avoid_: Test tap, check, capture
+
 **Tap**:
 The system object that copies a single app's output audio.
 _Avoid_: Capture, hook, stream
