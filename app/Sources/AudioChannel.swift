@@ -156,6 +156,10 @@ final class AudioChannel: ChannelHandle {
         meterTimer = nil
         #endif
 
+        // Load-bearing order (ADR-0005): stop the reader, destroy it, destroy
+        // its Aggregate Device, then destroy the Tap. Destroying the Tap last is
+        // what lifts `.mutedWhenTapped`; a Tap must never outlive the IOProc that
+        // applies its gain.
         if let ioProcID {
             if started {
                 AudioDeviceStop(aggregateID, ioProcID)

@@ -15,6 +15,31 @@ struct ChannelRow: Identifiable {
     var meterLevel: Float
 }
 
+/// The persisted Mixer state the next launch must start from.
+///
+/// Only the Pause Control survives across launches in this ticket. Per-app
+/// Volume and mute persistence is #8.
+protocol MixerStateStore: AnyObject {
+    var isPaused: Bool { get set }
+}
+
+/// Stores the Pause Control in `UserDefaults`, so quitting while paused starts
+/// the next launch paused. Absent means active, which is the first-run default.
+final class UserDefaultsMixerStateStore: MixerStateStore {
+    private static let key = "com.coelho22.boss-audio.mixer.isPaused"
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var isPaused: Bool {
+        get { defaults.bool(forKey: Self.key) }
+        set { defaults.set(newValue, forKey: Self.key) }
+    }
+}
+
 /// The only interface the UI depends on.
 ///
 /// One Channel per Audible App, and every Channel is independent (ADR-0002):
@@ -31,9 +56,20 @@ final class Mixer {
     private(set) var masterVolume: Float = 1
     private(set) var masterMuted = false
 
+    /// The Pause Control. While paused no Channel exists, so every App plays
+    /// directly; Resume rebuilds the Channels at their saved levels.
+    private(set) var isPaused: Bool
+
     private let backend: AudioBackend
+    private let stateStore: MixerStateStore
     private var channels: [pid_t: LiveChannel] = [:]
+    /// The Volume and mute of the Channels closed by Pause, keyed by App. The
+    /// first discovery report after Resume applies them; any App that did not
+    /// come back is released, matching the normal "stops being Audible"
+    /// behaviour.
+    private var pausedSettings: [pid_t: ChannelSettings] = [:]
     private var meterTimer: Timer?
+    private var terminationObserver: NSObjectProtocol?
 
     private struct LiveChannel {
         var app: AudibleApp
@@ -42,29 +78,51 @@ final class Mixer {
         var muted: Bool
     }
 
-    init(backend: AudioBackend) {
+    private struct ChannelSettings {
+        var volume: Float
+        var muted: Bool
+    }
+
+    init(backend: AudioBackend, stateStore: MixerStateStore = UserDefaultsMixerStateStore()) {
         self.backend = backend
+        self.stateStore = stateStore
+        self.isPaused = stateStore.isPaused
+
         backend.onPermissionProbeOutcome = { [weak self] outcome in
             self?.handle(outcome)
         }
         backend.onAudibleAppsChanged = { [weak self] apps in
             self?.handleAudibleApps(apps)
         }
+
+        // Quit must restore direct output even when it does not come from the
+        // panel button (Cmd-Q, logout, a terminate from elsewhere).
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.shutdown()
+        }
     }
 
     deinit {
         meterTimer?.invalidate()
+        if let terminationObserver {
+            NotificationCenter.default.removeObserver(terminationObserver)
+        }
     }
 
     /// Starts a fresh verification probe. The probe is non-muting and is the
     /// only thing that may create the system prompt.
     func verifyPermission() {
-        guard permission != .checking else { return }
+        // Paused means no Tap at all, probe included. Resume leaves the Paused
+        // state first, so its permission check still runs.
+        guard permission != .checking, !isPaused else { return }
         // Checking again must not keep a muting tap alive: the probe needs to
         // hear the app directly, and a revoked grant must not stay in control.
         if permission == .confirmed {
-            teardownChannels()
-            backend.stopDiscovery()
+            releaseChannels()
         }
         Log.info("permission: checking")
         permission = .checking
@@ -75,8 +133,7 @@ final class Mixer {
     func stopVerification() {
         guard permission == .checking else { return }
         backend.stopPermissionProbe()
-        backend.stopDiscovery()
-        teardownChannels()
+        releaseChannels()
         permission = .notVerified
     }
 
@@ -110,12 +167,50 @@ final class Mixer {
         Log.debug("mute: \(channel.app.name) = \(muted)")
     }
 
+    /// The Pause Control: closes every Channel, so the Apps play directly.
+    ///
+    /// The Volume and mute each Channel had are kept for Resume, but no Tap or
+    /// Aggregate Device survives, so nothing can be left muted. The Paused state
+    /// is persisted before anything is torn down, so a crash mid-Pause still
+    /// starts paused next time (with no Channels to restore).
+    func pause() {
+        guard !isPaused, permission == .confirmed else { return }
+
+        isPaused = true
+        stateStore.isPaused = true
+        pausedSettings = channels.mapValues {
+            ChannelSettings(volume: $0.volume, muted: $0.muted)
+        }
+        releaseChannels()
+        Log.notice("mixer paused")
+    }
+
+    /// Leaves the Paused state and rebuilds the mix.
+    ///
+    /// With Permission already confirmed, Discovery restarts and the first
+    /// report recreates every Channel at its held Volume and mute. After a
+    /// launch in the Paused state, Permission is not yet confirmed, so Resume
+    /// runs the Permission Probe and the normal gate applies.
+    func resume() {
+        guard isPaused else { return }
+
+        isPaused = false
+        stateStore.isPaused = false
+        Log.notice("mixer resumed")
+
+        if permission == .confirmed {
+            backend.startDiscovery()
+        } else {
+            verifyPermission()
+        }
+    }
+
     /// Tears down the probe, discovery and every Channel. Safe to call at any
     /// time, including on quit.
     func shutdown() {
         backend.stopPermissionProbe()
-        backend.stopDiscovery()
-        teardownChannels()
+        releaseChannels()
+        pausedSettings.removeAll()
     }
 
     /// Reads each Channel's peak since the last poll and publishes it on the
@@ -138,7 +233,10 @@ final class Mixer {
         case .audioObserved:
             Log.notice("permission: confirmed")
             permission = .confirmed
-            backend.startDiscovery()
+            // A paused Mixer still has no Channels; Resume starts discovery.
+            if !isPaused {
+                backend.startDiscovery()
+            }
         case .noAudio, .failed:
             Log.notice("permission: not verified (\(outcome))")
             permission = .notVerified
@@ -149,7 +247,9 @@ final class Mixer {
     }
 
     private func handleAudibleApps(_ apps: [AudibleApp]) {
-        guard permission == .confirmed else { return }
+        // A report that arrives after Pause must not recreate a Channel; no Tap
+        // may exist while the Pause Control is engaged.
+        guard permission == .confirmed, !isPaused else { return }
         reconcile(with: apps)
     }
 
@@ -159,6 +259,13 @@ final class Mixer {
     /// their handle and Volume. Only a changed process set forces that one
     /// Channel to be rebuilt, and no other Channel is touched.
     private func reconcile(with apps: [AudibleApp]) {
+        // Resume rebuilds from the Volume and mute held by Pause. Only the first
+        // report
+        // after Resume can claim them; an App that did not come back is
+        // released like any App that stopped being Audible.
+        let resumeSettings = pausedSettings
+        pausedSettings.removeAll()
+
         let audibleIDs = Set(apps.map(\.id))
 
         for (id, channel) in channels where !audibleIDs.contains(id) {
@@ -186,7 +293,11 @@ final class Mixer {
                     channels[app.id] = live
                     rows.append(row(for: live))
                 }
-            } else if let row = openChannel(for: app, volume: 1, muted: false) {
+            } else if let row = openChannel(
+                for: app,
+                volume: resumeSettings[app.id]?.volume ?? 1,
+                muted: resumeSettings[app.id]?.muted ?? false
+            ) {
                 rows.append(row)
             }
         }
@@ -282,6 +393,14 @@ final class Mixer {
     private func stopMeterUpdates() {
         meterTimer?.invalidate()
         meterTimer = nil
+    }
+
+    /// Stops watching for Audible Apps and closes every Channel, restoring
+    /// direct output. The Permission Probe is not touched; callers that own one
+    /// stop it first.
+    private func releaseChannels() {
+        backend.stopDiscovery()
+        teardownChannels()
     }
 
     private func teardownChannels() {

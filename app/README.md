@@ -4,7 +4,7 @@ The shipping menu-bar app. Ticket #3 added the app shell and the System Audio
 Recording permission gate; #4 added the first live Channel; #5 generalises it to
 one Channel per Audible App, with helper processes grouped under their App; #6
 adds per-app mute, live level meters and a Master that is separate from System
-Volume.
+Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery.
 
 ## Build and run
 
@@ -59,7 +59,7 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 ## Where things live
 
 - `Mixer.swift` — UI facade, permission states, Channel lifecycle, Volume, mute,
-  Master and meters.
+  Master, meters, the Pause Control and its persisted state.
 - `AudioApp.swift` — `AudibleApp` identity and pure helper grouping.
 - `AudioDiscovery.swift` — HAL process list, discovery and diagnostics.
 - `AudioChannel.swift` — one live tap, private aggregate, real-time IOProc and
@@ -92,6 +92,9 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   grant as current proof.
 - The probe is destroyed after every outcome and on quit. Because it is never
   muting, force-quitting or crashing cannot leave the Mac silent.
+- A launch in the Paused state creates no tap and runs no probe; **Resume** runs
+  the same permission check first, because a launch never assumes an old grant is
+  still current.
 
 ## Per-app volume, mute, meters and Master
 
@@ -142,6 +145,37 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   down, restoring direct output. **Check Again** releases every channel before it
   re-runs the permission probe.
 
+## Pause, quit and crash safety
+
+- **Pause** closes every Channel and stops discovery, so every App plays
+  directly. No Tap, private Aggregate Device or IOProc survives, and nothing can
+  be left muted. The panel shows Paused, the menu-bar icon changes to
+  `waveform.slash`, and the in-memory Master and per-app Volume and mute are
+  untouched.
+- **Resume** restarts discovery. The first report recreates each Channel at its
+  held Volume, mute and Master gain. Those settings belong to that one Resume: an
+  App that stopped while paused comes back at 100% and unmuted, like any
+  returning App. A paused launch has no held per-app settings yet (#8), so it
+  rebuilds at 100%; Master starts at 100% and unmuted on every launch
+  (ADR-0004).
+- The active/paused choice is stored in `UserDefaults` under
+  `com.coelho22.boss-audio.mixer.isPaused` and read at launch. Starting paused
+  does not probe or create a tap; **Resume** checks permission first.
+- **Quit** runs the same shutdown from `Mixer`'s `willTerminate` observer, so the
+  panel button, Cmd-Q and logout all restore direct output.
+- Teardown order per Channel is fixed in `AudioChannel.destroy()`: stop the
+  IOProc → destroy the IOProc → destroy the private Aggregate Device → destroy
+  the Tap → release the shared state. The Tap goes last because destroying it is
+  what lifts `.mutedWhenTapped`; a Tap must never outlive the reader applying
+  gain. ADR-0005 records the decision and the force-kill measurement.
+- **Force-kill** runs no teardown code. Taps and private aggregates belong to the
+  process, so `coreaudiod` destroys them with it, and the muting ends with the
+  Tap. Verified on 2026-12-10 with `kill -9` while Chrome played a 440 Hz tone:
+  the live Channel was logging `in=0.250 out=0.250`, and after the kill a fresh
+  `--verify` launch heard Chrome again in 0.56 s and reopened its row at 0.250.
+  Private taps are not listed to other processes, so the proof is observed audio,
+  not a HAL object count.
+
 ## Debugging the audio path
 
 Debug builds log lifecycle and levels to the unified log. Start a stream before
@@ -170,9 +204,10 @@ object with its PID, responsible PID, bundle and `IsRunningOutput`, then the
 grouped Audible Apps the mixer would show.
 
 Play audio in another app and look for `permission probe`, `audible apps:`,
-`channel row opened:`, `channel row rebuilt:`, `channel started:` and the
-once-per-second `level` lines. `out` should track `in * gain`, and `gain` is the
-effective target (Channel Volume × Master, zero when either mute is on). Logging
+`channel row opened:`, `channel row rebuilt:`, `channel started:`, `mixer paused`,
+`mixer resumed` and the once-per-second `level` lines. `out` should track
+`in * gain`, and `gain` is the effective target (Channel Volume × Master, zero
+when either mute is on). Logging
 is compiled out of Release, and the IOProc only updates atomics; all formatting
 happens on the main thread.
 
@@ -217,7 +252,22 @@ happens on the main thread.
 - [ ] Deny, or press **Stop Waiting**: recovery copy and a working System
       Settings link appear; **Try Again** starts a fresh check.
 - [ ] Play no audio: the check times out into recovery, not confirmation.
+- [ ] Press **Pause** while apps are playing: every app keeps playing at its
+      direct level, rows disappear, the panel shows Paused and the menu-bar icon
+      changes. The apps' audio is not interrupted beyond the normal switch.
+- [ ] Press **Resume**: each app's row returns with its previous Volume, mute and
+      the current Master. Move a slider, Pause and Resume again: the new level is
+      kept.
+- [ ] Pause, then quit and relaunch: the app starts paused with no probe and no
+      rows. Press **Resume**: the permission check runs, then rows return at 100%
+      and unmuted (per-app levels across launches are #8).
 - [ ] Quit from the panel while rows are visible: the app exits and every app's
       direct audio is restored.
+- [ ] Quit with Cmd-Q while rows are visible: direct audio is restored the same
+      way (the panel button is not required).
+- [ ] Force-kill while rows are visible: `kill -9 $(pgrep -x BossAudio)`. Audio
+      keeps playing. Relaunch with `--verify`; the log shows
+      `permission: confirmed` within a second and the row returns, proving the
+      app's output was audible after the kill (ADR-0005).
 - [ ] Revoke access in System Settings, press **Check Again**, play audio: the
       panel returns to recovery instead of confirming.

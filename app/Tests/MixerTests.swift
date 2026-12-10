@@ -5,6 +5,7 @@ import XCTest
 final class FakeChannelHandle: ChannelHandle {
     private(set) var gains: [Float] = []
     private(set) var isClosed = false
+    private(set) var closeCount = 0
 
     /// What the next meter poll reads. `takeMeterPeak()` clears it, mirroring
     /// the real peak meter's read-and-reset behaviour.
@@ -21,6 +22,7 @@ final class FakeChannelHandle: ChannelHandle {
 
     func close() {
         isClosed = true
+        closeCount += 1
     }
 }
 
@@ -78,14 +80,25 @@ final class FakeAudioBackend: AudioBackend {
     }
 }
 
+/// Test double for the persisted Pause Control. Production uses
+/// `UserDefaultsMixerStateStore`; sharing one instance simulates a relaunch.
+final class InMemoryMixerStateStore: MixerStateStore {
+    var isPaused: Bool
+
+    init(isPaused: Bool = false) {
+        self.isPaused = isPaused
+    }
+}
+
 final class MixerTests: XCTestCase {
     // The first screen must not create a tap. The system prompt only appears
     // when the person presses the explicit button.
     func testStartsWithoutProbing() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         XCTAssertEqual(mixer.permission, .needsPermission)
+        XCTAssertFalse(mixer.isPaused)
         XCTAssertTrue(mixer.channelRows.isEmpty)
         XCTAssertEqual(backend.startCount, 0)
         XCTAssertEqual(backend.discoveryStartCount, 0)
@@ -94,7 +107,7 @@ final class MixerTests: XCTestCase {
     // Pressing the button starts a probe and waits for real audio.
     func testVerificationStartsProbeAndWaits() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
 
@@ -106,7 +119,7 @@ final class MixerTests: XCTestCase {
     // A started tap is not proof: no audio means no confirmation.
     func testProbeStartAloneDoesNotConfirm() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
 
@@ -118,7 +131,7 @@ final class MixerTests: XCTestCase {
     // Only observed audio confirms. Later stale outcomes cannot undo it.
     func testObservedAudioConfirmsAndStopsProbe() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         backend.emit(.audioObserved)
@@ -135,7 +148,7 @@ final class MixerTests: XCTestCase {
     // Denial and silent success both surface as an unverified state.
     func testNoAudioShowsRecoveryAndStopsProbe() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         backend.emit(.noAudio)
@@ -150,7 +163,7 @@ final class MixerTests: XCTestCase {
 
     func testProbeFailureShowsRecoveryAndStopsProbe() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         backend.emit(.failed)
@@ -161,7 +174,7 @@ final class MixerTests: XCTestCase {
 
     func testMissingOutputDeviceIsExplainedSeparately() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         backend.emit(.noOutputDevice)
@@ -173,7 +186,7 @@ final class MixerTests: XCTestCase {
     // The person can stop waiting and get recovery instructions immediately.
     func testStopVerificationShowsRecovery() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         mixer.stopVerification()
@@ -188,7 +201,7 @@ final class MixerTests: XCTestCase {
     // Recovery paths start a fresh probe rather than retrying in a loop.
     func testRetryAndCheckAgainStartFreshProbes() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         backend.emit(.noAudio)
@@ -208,7 +221,7 @@ final class MixerTests: XCTestCase {
     // Pressing the button twice while checking does not create a second tap.
     func testSecondPressWhileCheckingIsIgnored() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         mixer.verifyPermission()
@@ -219,7 +232,7 @@ final class MixerTests: XCTestCase {
     // Quitting tears down a live probe.
     func testShutdownStopsLiveProbe() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         mixer.verifyPermission()
         mixer.shutdown()
@@ -409,7 +422,7 @@ final class MixerTests: XCTestCase {
     // Discovery cannot put an app under control before permission is confirmed.
     func testChannelIsNotOpenedBeforePermissionConfirmed() {
         let backend = FakeAudioBackend()
-        let mixer = Mixer(backend: backend)
+        let mixer = makeMixer(backend)
 
         backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
 
@@ -776,8 +789,222 @@ final class MixerTests: XCTestCase {
         XCTAssertEqual(appURL?.lastPathComponent, "System Settings.app")
     }
 
-    private func confirmedMixer(_ backend: FakeAudioBackend) -> Mixer {
-        let mixer = Mixer(backend: backend)
+    // Pause hands every App back to direct playback at once: every Channel is
+    // closed and discovery stops watching for new ones.
+    func testPauseClosesEveryChannelAndStopsDiscovery() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        let video = makeApp(202, name: "Video", bundleID: "com.example.video")
+        backend.emit(apps: [music, video])
+
+        mixer.pause()
+
+        XCTAssertTrue(mixer.isPaused)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertTrue(backend.channels.allSatisfy(\.isClosed))
+        XCTAssertEqual(backend.discoveryStopCount, 1)
+
+        // A late discovery report cannot bring a Tap back while paused.
+        backend.emit(apps: [music])
+        XCTAssertEqual(backend.openedApps.count, 2)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+    }
+
+    // Pause is not destructive: Resume rebuilds every Channel at its saved
+    // Volume, mute and Master gain.
+    func testResumeRebuildsChannelsAtSavedLevels() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        let video = makeApp(202, name: "Video", bundleID: "com.example.video")
+        backend.emit(apps: [music, video])
+        mixer.setVolume(0.4, for: music.id)
+        mixer.setMuted(true, for: music.id)
+        mixer.setVolume(0.8, for: video.id)
+        mixer.setMasterVolume(0.5)
+
+        mixer.pause()
+        mixer.resume()
+
+        XCTAssertFalse(mixer.isPaused)
+        XCTAssertEqual(backend.discoveryStartCount, 2)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+
+        backend.emit(apps: [music, video])
+
+        XCTAssertEqual(Array(backend.openedGains.suffix(2)), [0, 0.4])
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == music.id })?.volume, 0.4)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == music.id })?.isMuted, true)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.volume, 0.8)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.isMuted, false)
+    }
+
+    // Saved Levels belong to one Resume only. An App that stopped while paused
+    // comes back like any returning App: 100% and unmuted.
+    func testResumeReleasesLevelsForAppsThatDidNotReturn() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let app = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [app])
+        mixer.setVolume(0.3, for: app.id)
+
+        mixer.pause()
+        mixer.resume()
+        backend.emit(apps: [])
+        backend.emit(apps: [app])
+
+        XCTAssertEqual(backend.openedGains.last, 1)
+        XCTAssertEqual(mixer.channelRows.first?.volume, 1)
+        XCTAssertEqual(mixer.channelRows.first?.isMuted, false)
+    }
+
+    // An App that first appears after Resume has no saved Level.
+    func testAppAppearingAfterResumeStartsAtFullVolume() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        let video = makeApp(202, name: "Video", bundleID: "com.example.video")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.4, for: music.id)
+        mixer.pause()
+        mixer.resume()
+
+        backend.emit(apps: [music, video])
+
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == music.id })?.volume, 0.4)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.volume, 1)
+        XCTAssertEqual(backend.handlesByPID[video.id]?.gains, [])
+    }
+
+    // Pause only makes sense once the mix is live. Before confirmation it must
+    // not claim to be paused or tear down the probe.
+    func testPauseBeforeConfirmationIsIgnored() {
+        let backend = FakeAudioBackend()
+        let store = InMemoryMixerStateStore()
+        let mixer = makeMixer(backend, stateStore: store)
+
+        mixer.pause()
+
+        XCTAssertFalse(mixer.isPaused)
+        XCTAssertFalse(store.isPaused)
+        XCTAssertEqual(backend.startCount, 0)
+        XCTAssertEqual(backend.stopCount, 0)
+        XCTAssertEqual(backend.discoveryStopCount, 0)
+    }
+
+    // Paused forbids even the non-muting probe, so a paused launch (including
+    // one started with --verify) creates no Tap at all.
+    func testVerifyPermissionIsIgnoredWhilePaused() {
+        let backend = FakeAudioBackend()
+        let mixer = makeMixer(backend, stateStore: InMemoryMixerStateStore(isPaused: true))
+
+        mixer.verifyPermission()
+
+        XCTAssertTrue(mixer.isPaused)
+        XCTAssertEqual(mixer.permission, .needsPermission)
+        XCTAssertEqual(backend.startCount, 0)
+    }
+
+    // The Pause choice is persisted, so the next launch starts paused and does
+    // nothing until Resume: no probe, no discovery, no tap.
+    func testLaunchStartsPausedWhenLastSessionWasPaused() {
+        let store = InMemoryMixerStateStore()
+        let firstBackend = FakeAudioBackend()
+        let first = confirmedMixer(firstBackend, stateStore: store)
+        firstBackend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        first.pause()
+        XCTAssertTrue(store.isPaused)
+
+        let backend = FakeAudioBackend()
+        let relaunched = makeMixer(backend, stateStore: store)
+
+        XCTAssertTrue(relaunched.isPaused)
+        XCTAssertTrue(relaunched.channelRows.isEmpty)
+        XCTAssertEqual(backend.startCount, 0)
+        XCTAssertEqual(backend.discoveryStartCount, 0)
+    }
+
+    // Resume after a paused launch runs the Permission Probe first: a fresh
+    // launch never treats an old grant as current proof.
+    func testResumeAfterPausedLaunchRunsTheProbe() {
+        let backend = FakeAudioBackend()
+        let store = InMemoryMixerStateStore(isPaused: true)
+        let mixer = makeMixer(backend, stateStore: store)
+
+        mixer.resume()
+
+        XCTAssertFalse(mixer.isPaused)
+        XCTAssertFalse(store.isPaused)
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertEqual(backend.startCount, 1)
+        XCTAssertEqual(backend.discoveryStartCount, 0)
+
+        backend.emit(.audioObserved)
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(backend.discoveryStartCount, 1)
+    }
+
+    // Quitting restores direct playback even when termination did not come from
+    // the panel's Quit button.
+    func testTerminationClosesEveryChannel() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertTrue(backend.channels.allSatisfy(\.isClosed))
+        XCTAssertEqual(backend.discoveryStopCount, 1)
+    }
+
+    // The panel's Quit button shuts down and then terminates, which fires the
+    // willTerminate observer into shutdown again. A Channel is closed once.
+    func testShutdownIsIdempotentSoQuitCanRunTwice() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        guard let handle = backend.channels.first else {
+            return XCTFail("expected a channel for the Audible app")
+        }
+
+        mixer.shutdown()
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+
+        XCTAssertEqual(handle.closeCount, 1)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+    }
+
+    // The production store round-trips the Pause Control through UserDefaults,
+    // which is how the next launch learns the last state.
+    func testUserDefaultsStateStorePersistsThePausedFlag() throws {
+        let suiteName = "BossAudioTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = UserDefaultsMixerStateStore(defaults: defaults)
+        XCTAssertFalse(store.isPaused)
+
+        store.isPaused = true
+
+        XCTAssertTrue(UserDefaultsMixerStateStore(defaults: defaults).isPaused)
+    }
+
+    /// Every test gets its own Pause state, so a machine where the real app was
+    /// left paused cannot change the suite's start state.
+    private func makeMixer(
+        _ backend: FakeAudioBackend,
+        stateStore: MixerStateStore = InMemoryMixerStateStore()
+    ) -> Mixer {
+        Mixer(backend: backend, stateStore: stateStore)
+    }
+
+    private func confirmedMixer(
+        _ backend: FakeAudioBackend,
+        stateStore: MixerStateStore = InMemoryMixerStateStore()
+    ) -> Mixer {
+        let mixer = makeMixer(backend, stateStore: stateStore)
         mixer.verifyPermission()
         backend.emit(.audioObserved)
         return mixer

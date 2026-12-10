@@ -13,7 +13,9 @@ A Core Audio process object that sends audio to an output; one app may own sever
 _Avoid_: PID, stream
 
 **Audible**:
-An app that is currently producing output, and therefore has a channel and a row in the mixer.
+An app that is currently producing output, and normally therefore has a channel
+and a row in the mixer. While the Pause Control is engaged an app can be Audible
+without a channel or a row, because every app plays directly.
 _Avoid_: Playing, active, running
 
 **Permission**:
@@ -69,5 +71,5 @@ macOS's own output level, which is separate from the mixer and its Master.
 _Avoid_: Master, global volume
 
 **Pause Control**:
-The master switch that stops the mixer reading every tap, restoring each app's direct output.
+The master switch that stops the mixer reading every tap, restoring each app's direct output. Whether it is engaged is remembered across launches; Resume rebuilds each channel at the Volume and mute it had.
 _Avoid_: Bypass, disable, off

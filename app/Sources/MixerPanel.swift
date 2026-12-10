@@ -36,17 +36,51 @@ struct MixerPanel: View {
 
     @ViewBuilder
     private var content: some View {
-        switch mixer.permission {
-        case .needsPermission:
-            needsPermission
-        case .checking:
-            checking
-        case .confirmed:
-            confirmed
-        case .notVerified:
-            notVerified
-        case .noOutputDevice:
-            noOutputDevice
+        if mixer.isPaused {
+            paused
+        } else {
+            switch mixer.permission {
+            case .needsPermission:
+                needsPermission
+            case .checking:
+                checking
+            case .confirmed:
+                confirmed
+            case .notVerified:
+                notVerified
+            case .noOutputDevice:
+                noOutputDevice
+            }
+        }
+    }
+
+    /// Paused is its own screen: no Tap exists, so every App is playing
+    /// directly and there is nothing to show a meter for.
+    private var paused: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Paused", systemImage: "pause.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Text("Every app is playing directly. Boss Audio is not reading or changing any audio.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if mixer.permission != .confirmed {
+                Text("Resume checks System Audio Recording access first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Button("Resume") {
+                mixer.resume()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHint("Rebuilds every channel at its saved volume")
         }
     }
 
@@ -125,7 +159,13 @@ struct MixerPanel: View {
 
             masterControls
 
-            HStack {
+            HStack(spacing: 8) {
+                Button("Pause") {
+                    mixer.pause()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Restores every app's direct audio until you resume")
+
                 Button("Check Again") {
                     mixer.verifyPermission()
                 }

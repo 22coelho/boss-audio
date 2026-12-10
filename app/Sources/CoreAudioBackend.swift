@@ -1,4 +1,3 @@
-import AppKit
 import CoreAudio
 import Foundation
 
@@ -16,7 +15,6 @@ final class CoreAudioBackend: AudioBackend {
     private var probe: PermissionProbe?
     private var timer: Timer?
     private var deadline = Date.distantPast
-    private var terminationObserver: NSObjectProtocol?
 
     private var discoveryTimer: Timer?
     private var lastAudibleApps: [AudibleApp]?
@@ -24,21 +22,9 @@ final class CoreAudioBackend: AudioBackend {
     init(verificationTimeout: TimeInterval = 25, silenceThreshold: Float = 0.0001) {
         self.verificationTimeout = verificationTimeout
         self.silenceThreshold = silenceThreshold
-
-        terminationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.stopPermissionProbe()
-            self?.stopDiscovery()
-        }
     }
 
     deinit {
-        if let terminationObserver {
-            NotificationCenter.default.removeObserver(terminationObserver)
-        }
         timer?.invalidate()
         probe?.destroy()
         discoveryTimer?.invalidate()
