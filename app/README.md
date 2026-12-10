@@ -1,7 +1,10 @@
 # Boss Audio app
 
-The shipping menu-bar app. Ticket #3 starts it with the app shell and the
-System Audio Recording permission gate; per-app channels arrive in #4.
+The shipping menu-bar app. Ticket #3 added the app shell and the System Audio
+Recording permission gate; #4 added the first live Channel; #5 generalises it to
+one Channel per Audible App, with helper processes grouped under their App; #6
+adds per-app mute, live level meters and a Master that is separate from System
+Volume.
 
 ## Build and run
 
@@ -14,6 +17,24 @@ The wrapper uses Xcode 27.2 when it is installed, even if `xcode-select` still
 points at Command Line Tools. Build products live under `build/`, which is
 ignored by git.
 
+The repo ships its pre-commit hook in `.githooks`. Enable it once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs `./app/build.sh test`, so a commit cannot land with a stale
+project file or a failing unit suite.
+
+`build.sh` also checks that every file under `app/Sources` is in the app target
+and every file under `app/Tests` is in the test target. The project uses
+explicit file lists, so a new Swift file is invisible until it is added there;
+the check fails fast rather than letting the build drift. `app/check-project.py`
+also enforces that the sources shared by the app and test targets
+(`AudioApp`, `AudioBackend`, `GainSmoother`, `Log`, `Mixer`, `PermissionState`,
+`SystemSettings`) appear in both; put testable pure code in one of those files
+or add the new file to both targets.
+
 The app is ad-hoc signed with the stable bundle ID `com.coelho22.boss-audio`.
 Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
 
@@ -23,9 +44,32 @@ Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
 ./app/build.sh test
 ```
 
-The tests exercise the `Mixer` facade against a fake `AudioBackend`, plus the
-bundle's `LSUIElement` / usage-description invariants. The Core Audio boundary is
-not mocked; it is covered by manual QA and by the #2 spike.
+The tests exercise the `Mixer` facade against a fake `AudioBackend`, the pure
+`GainSmoother` ramp, and the bundle's `LSUIElement` / usage-description
+invariants. The Core Audio boundary is not mocked; it is covered by manual QA
+and by the #2 spike.
+
+## Reference implementation
+
+The #2 spike is the working reference for taps, aggregates and the IOProc:
+`spike/Sources/AudioSpike.swift` (`AudioChannel`, `channelIOProc`,
+`discoverApps`), with measured behaviour in `spike/FINDINGS.md`. The shipping
+ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.swift`.
+
+## Where things live
+
+- `Mixer.swift` — UI facade, permission states, Channel lifecycle, Volume, mute,
+  Master and meters.
+- `AudioApp.swift` — `AudibleApp` identity and pure helper grouping.
+- `AudioDiscovery.swift` — HAL process list, discovery and diagnostics.
+- `AudioChannel.swift` — one live tap, private aggregate, real-time IOProc and
+  peak meter.
+- `CoreAudioBackend.swift` — permission probe, discovery polling and channel
+  creation.
+- `PermissionProbe.swift` — the non-muting probe tap.
+- `CoreAudioSupport.swift` — HAL property readers and private aggregate helpers.
+- `MixerPanel.swift` — the menu-bar panel.
+- `app/Tests` — `Mixer` against a fake backend, grouping and DSP.
 
 ## Permission flow
 
@@ -49,6 +93,89 @@ not mocked; it is covered by manual QA and by the #2 spike.
 - The probe is destroyed after every outcome and on quit. Because it is never
   muting, force-quitting or crashing cannot leave the Mac silent.
 
+## Per-app volume, mute, meters and Master
+
+- Once permission is confirmed, the app polls the HAL process list every 0.5 s.
+  Every real App with output (`IsRunningOutput`) gets exactly one Channel.
+  Discovery groups all of an App's Audio Processes under its responsible PID
+  using `responsibility_get_pid_responsible_for_pid`, a private libsystem symbol
+  resolved at run time, so Chrome, Slack and WebKit helpers share one row.
+- If that symbol is unavailable, discovery falls back to one row per process:
+  each process is resolved as its own responsible PID, and rows still appear for
+  processes that are themselves running Apps. Daemons and command-line tools
+  have no running `NSRunningApplication` or no bundle identity, so they are
+  neither listed nor tapped. Boss Audio's own bundle and PID are always excluded.
+- Each app's single tap targets every Audio Process the app owns, including
+  helpers that are not producing output yet, so audio from an already-running
+  helper is covered. If the owned set itself changes, only that App's Channel is
+  rebuilt, at the same Volume; other Channels keep running untouched.
+- A Channel is one `.mutedWhenTapped` tap, one private aggregate and one IOProc
+  (ADR-0002). Its row shows the app icon, name, a live meter, a 0–100% slider and
+  a mute button. Adding or removing a Channel never interrupts audio on another
+  Channel.
+- Slider changes update an atomic gain target; the IOProc ramps toward it over
+  10 ms, so drags do not click or pop. A new channel also fades in from silence.
+- Mute drives that Channel's gain to zero without discarding its Volume, so
+  unmute returns to the level the person had set. A muted row shows a slash icon,
+  a tinted background and “Muted · N%”, so it is not mistaken for a broken app.
+  Changing the slider while muted keeps the new Volume for unmute.
+- Volume and mute are remembered only while that Channel lives; when an app stops
+  being Audible its settings are released, and it returns at 100% and unmuted.
+  Persistence across app and Boss Audio launches is ticket #8.
+- Each row's meter is the peak of the App's own output since the last poll, read
+  and reset on the main thread 30 times a second while Channels exist. It is
+  measured before Volume, mute and Master, so it shows which App is making sound
+  even when that Channel is turned down; a silent app reads zero. Metering stays
+  allocation-free: a per-sample maximum and one atomic compare-and-exchange, all
+  inside the IOProc.
+- Master is a separate 0–100% Volume and mute below the rows. It multiplies every
+  Channel's gain; the per-app Volumes are untouched, so raising Master restores
+  the mix. Master mute and per-app mute are independent. A Channel that appears
+  while Master is down or muted starts at the product.
+- Master is Boss Audio's own gain, **not** macOS System Volume. The app never
+  calls a Core Audio property setter, so moving either control cannot move the
+  other. `MixerTests.testAppNeverSetsCoreAudioProperties` guards that.
+- Channel Volume × Master is one multiply in the IOProc, clipped at full scale.
+  There is no boost, so 100% Master with a 100% Channel is exactly unity (1.0) and
+  no limiter is needed.
+- When an app stops being Audible its row disappears and its channel is torn
+  down, restoring direct output. **Check Again** releases every channel before it
+  re-runs the permission probe.
+
+## Debugging the audio path
+
+Debug builds log lifecycle and levels to the unified log. Start a stream before
+launching:
+
+```sh
+log stream --level info --predicate 'subsystem == "com.coelho22.boss-audio"'
+```
+
+`--verify` starts the permission check without opening the panel, which makes
+headless runs possible:
+
+```sh
+open build/DerivedData/Build/Products/Debug/BossAudio.app --args --verify
+```
+
+For discovery alone, use the read-only diagnostic. It creates no taps, needs no
+permission, and is safe to run while audio is playing:
+
+```sh
+./app/build.sh diagnose
+```
+
+It prints whether the responsible-PID symbol is available, every HAL process
+object with its PID, responsible PID, bundle and `IsRunningOutput`, then the
+grouped Audible Apps the mixer would show.
+
+Play audio in another app and look for `permission probe`, `audible apps:`,
+`channel row opened:`, `channel row rebuilt:`, `channel started:` and the
+once-per-second `level` lines. `out` should track `in * gain`, and `gain` is the
+effective target (Channel Volume × Master, zero when either mute is on). Logging
+is compiled out of Release, and the IOProc only updates atomics; all formatting
+happens on the main thread.
+
 ## Manual QA checklist
 
 - [ ] Launch: no Dock icon; menu-bar icon remains visible.
@@ -57,9 +184,40 @@ not mocked; it is covered by manual QA and by the #2 spike.
       macOS System Audio Recording prompt.
 - [ ] Grant, then play audio in another app: panel reaches “Permission
       confirmed”.
+- [ ] Play audio in an app: a row appears with its icon and name, slider at 100%.
+- [ ] Drag the slider: that app gets quieter or louder immediately, with no click
+      or pop, and the percentage follows.
+- [ ] Play audio in a second and third app while the first is playing: each gets
+      its own row at 100%, and dragging one slider does not change the others.
+- [ ] Mute one playing app: only it goes silent, its row reads “Muted”, and the
+      other rows keep playing. Unmute: it returns to its slider level.
+- [ ] Move a muted app's slider, then unmute: the new level takes effect.
+- [ ] Each playing row's meter moves with that app and falls to zero when the app
+      goes silent; one row's meter never follows another app. Turning that row
+      down or muting it does not stop its meter.
+- [ ] Drag Master down: every app gets quieter together and their per-app
+      percentages stay put. Open Control Center: macOS System Volume has not
+      moved. Move System Volume: Master and the per-app levels have not moved.
+- [ ] Mute Master: every app goes silent. Unmute: each returns to its own Volume,
+      and any per-app mute is still in effect.
+- [ ] With Master and one app both at 100%, that app sounds unchanged from
+      direct playback, with no distortion.
+- [ ] Turn Master to 50%, then start audio in a new app: its row appears and
+      starts at half level, not full.
+- [ ] Play audio in Chrome, Slack or a WebKit app: helpers do not create extra
+      rows; the App has exactly one row and one slider controls all its output.
+- [ ] Stop one of several playing apps: only its row disappears; the remaining
+      apps keep playing at their set volumes with no interruption.
+- [ ] While Chrome plays, open or close a tab that uses audio: the Chrome row
+      stays, its Volume is preserved, and other rows keep playing.
+- [ ] Play audio from a command-line tool (`afplay`, for example): no row
+      appears and its volume is unchanged.
+- [ ] Stop the controlled app: its row disappears; play it again and a fresh row
+      appears at 100%.
 - [ ] Deny, or press **Stop Waiting**: recovery copy and a working System
       Settings link appear; **Try Again** starts a fresh check.
 - [ ] Play no audio: the check times out into recovery, not confirmation.
-- [ ] Quit from the panel while checking: the app exits and audio is unchanged.
+- [ ] Quit from the panel while rows are visible: the app exits and every app's
+      direct audio is restored.
 - [ ] Revoke access in System Settings, press **Check Again**, play audio: the
       panel returns to recovery instead of confirming.

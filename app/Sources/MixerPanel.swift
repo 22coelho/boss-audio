@@ -105,27 +105,194 @@ struct MixerPanel: View {
     }
 
     private var confirmed: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Label("Permission confirmed", systemImage: "checkmark.circle.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.green)
 
-            Text("Boss Audio heard your audio and can adjust each app. Nothing was changed during this check.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Turned access off in System Settings? Use Check Again to catch it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button("Check Again") {
-                mixer.verifyPermission()
+            if mixer.channelRows.isEmpty {
+                Text("Play audio in another app and it will appear here with its own volume.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(mixer.channelRows) { row in
+                        channelRow(row)
+                    }
+                }
             }
-            .buttonStyle(.bordered)
-            .accessibilityHint("Checks that System Audio Recording access still works")
+
+            masterControls
+
+            HStack {
+                Button("Check Again") {
+                    mixer.verifyPermission()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Checks that System Audio Recording access still works")
+            }
         }
+    }
+
+    private func channelRow(_ row: ChannelRow) -> some View {
+        HStack(spacing: 10) {
+            appIcon(row)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(row.name)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(row.isMuted ? .secondary : .primary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 6)
+
+                    Text(volumeLabel(volume: row.volume, muted: row.isMuted))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(row.isMuted ? .orange : .secondary)
+
+                    muteButton(isMuted: row.isMuted, name: row.name) {
+                        mixer.setMuted(!row.isMuted, for: row.id)
+                    }
+                }
+
+                levelMeter(row)
+
+                Slider(
+                    value: Binding(
+                        get: {
+                            Double(mixer.channelRows.first(where: { $0.id == row.id })?.volume ?? row.volume)
+                        },
+                        set: { mixer.setVolume(Float($0), for: row.id) }
+                    ),
+                    in: 0...1
+                )
+                .controlSize(.small)
+                .accessibilityLabel("Volume for \(row.name)")
+                .accessibilityValue(accessibilityVolume(volume: row.volume, muted: row.isMuted))
+                .accessibilityHint("Adjusts only \(row.name)'s audio")
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(row.isMuted ? Color.orange.opacity(0.10) : Color.secondary.opacity(0.10))
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    /// A live meter of that Channel's output. Mute takes it to zero because the
+    /// meter is measured after gain, so a silent app never looks active.
+    private func levelMeter(_ row: ChannelRow) -> some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.15))
+
+                Capsule()
+                    .fill(row.isMuted ? Color.secondary : Color.accentColor)
+                    .frame(width: geometry.size.width * meterFraction(row.meterLevel))
+            }
+        }
+        .frame(height: 4)
+        .animation(.linear(duration: 0.06), value: row.meterLevel)
+        .accessibilityHidden(true)
+    }
+
+    private var masterControls: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+
+                Text("Master")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(mixer.masterMuted ? .secondary : .primary)
+
+                Spacer(minLength: 6)
+
+                Text(volumeLabel(volume: mixer.masterVolume, muted: mixer.masterMuted))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(mixer.masterMuted ? .orange : .secondary)
+
+                muteButton(isMuted: mixer.masterMuted, name: "Master") {
+                    mixer.setMasterMuted(!mixer.masterMuted)
+                }
+            }
+
+            Slider(
+                value: Binding(
+                    get: { Double(mixer.masterVolume) },
+                    set: { mixer.setMasterVolume(Float($0)) }
+                ),
+                in: 0...1
+            )
+            .controlSize(.small)
+            .accessibilityLabel("Master volume")
+            .accessibilityValue(
+                accessibilityVolume(volume: mixer.masterVolume, muted: mixer.masterMuted)
+            )
+            .accessibilityHint("Adjusts every app together, separately from macOS System Volume")
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.accentColor.opacity(0.08))
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    private func muteButton(
+        isMuted: Bool,
+        name: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(
+                    Circle()
+                        .fill(Color.secondary.opacity(isMuted ? 0.20 : 0.08))
+                )
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isMuted ? Color.orange : Color.secondary)
+        .accessibilityLabel(isMuted ? "Unmute \(name)" : "Mute \(name)")
+    }
+
+    private func volumeLabel(volume: Float, muted: Bool) -> String {
+        let percent = Int((volume * 100).rounded())
+        return muted ? "Muted · \(percent)%" : "\(percent)%"
+    }
+
+    private func accessibilityVolume(volume: Float, muted: Bool) -> String {
+        let percent = Int((volume * 100).rounded())
+        return muted ? "\(percent) percent, muted" : "\(percent) percent"
+    }
+
+    private func meterFraction(_ meterLevel: Float) -> CGFloat {
+        // A square root makes quiet material visible without hiding loud peaks.
+        CGFloat(sqrt(min(1, max(0, meterLevel))))
+    }
+
+    @ViewBuilder
+    private func appIcon(_ row: ChannelRow) -> some View {
+        Group {
+            if let icon = row.icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Image(systemName: "app.fill")
+                    .resizable()
+                    .scaledToFit()
+            }
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
     }
 
     private var notVerified: some View {

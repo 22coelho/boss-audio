@@ -13,6 +13,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Working tree**: Tickets may sit uncommitted while live audio QA is pending. If the tree is dirty before starting, treat it as the previous ticket: build on it, never revert it, and commit only when asked. State what remains unverified.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 

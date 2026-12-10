@@ -37,6 +37,50 @@ func readObjectID(_ object: AudioObjectID, _ selector: AudioObjectPropertySelect
     return status == noErr ? value : nil
 }
 
+func readPID(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> pid_t? {
+    var propertyAddress = audioPropertyAddress(selector)
+    var value: pid_t = 0
+    var size = UInt32(MemoryLayout<pid_t>.size)
+    let status = AudioObjectGetPropertyData(object, &propertyAddress, 0, nil, &size, &value)
+    return status == noErr ? value : nil
+}
+
+func readObjectIDList(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> [AudioObjectID] {
+    var propertyAddress = audioPropertyAddress(selector)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(object, &propertyAddress, 0, nil, &size) == noErr else {
+        return []
+    }
+    let count = Int(size) / MemoryLayout<AudioObjectID>.size
+    guard count > 0 else { return [] }
+
+    var ids = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+    var dataSize = size
+    let status = ids.withUnsafeMutableBytes { buffer in
+        AudioObjectGetPropertyData(object, &propertyAddress, 0, nil, &dataSize, buffer.baseAddress!)
+    }
+    return status == noErr ? ids : []
+}
+
+/// `responsibility_get_pid_responsible_for_pid` is a private libsystem lookup
+/// that reveals which App owns a helper Audio Process. When it is unavailable,
+/// discovery falls back to one row per process.
+private let responsiblePIDFunction: (@convention(c) (pid_t) -> pid_t)? = {
+    guard let handle = dlopen(nil, RTLD_NOW) else { return nil }
+    guard let symbol = dlsym(handle, "responsibility_get_pid_responsible_for_pid") else { return nil }
+    return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
+}()
+
+func responsiblePID(for pid: pid_t) -> pid_t {
+    responsiblePIDFunction?(pid) ?? pid
+}
+
+/// Whether the private responsibility lookup was resolved. Discovery falls
+/// back to one row per process when this is false.
+var responsiblePIDLookupAvailable: Bool {
+    responsiblePIDFunction != nil
+}
+
 func readASBD(
     _ object: AudioObjectID,
     _ selector: AudioObjectPropertySelector

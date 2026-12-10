@@ -33,8 +33,13 @@ A private device that combines taps with a real output device so the mixer can r
 _Avoid_: Virtual device, driver, loopback
 
 **Channel**:
-One app's tap together with its volume and mute setting.
+One app's Tap, private Aggregate Device and IOProc, together with its volume and mute setting.
 _Avoid_: Strip, track, fader
+
+**Channel Row**:
+The menu-bar panel's view of one Channel: app icon, name, Volume, mute state,
+Level Meter and controls.
+_Avoid_: Strip, track
 
 **Mixer**:
 The full set of channels, shown in the menu-bar panel.
@@ -44,8 +49,19 @@ _Avoid_: Dashboard, board
 An app's user-facing level from 0% to 100%, where 100% is the app's original level.
 _Avoid_: Gain, level, loudness, boost
 
+**Mute**:
+Silencing a Channel without changing its Volume, so unmuting restores the level
+the person had set.
+_Avoid_: Silence, disable, zero
+
+**Level Meter**:
+The live bar on a Channel Row showing the App's own output level, measured before
+Volume, mute and Master.
+_Avoid_: VU meter, spectrum, waveform
+
 **Master**:
-The single channel whose volume and mute apply to every app at once.
+The mixer-wide Volume and mute that apply to every App at once. It is Boss
+Audio's own control, not macOS System Volume.
 _Avoid_: System volume, global volume
 
 **System Volume**:

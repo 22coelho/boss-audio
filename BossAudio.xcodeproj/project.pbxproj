@@ -21,6 +21,15 @@
 		AA0000000000000000000042 /* PermissionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001C /* PermissionState.swift */; };
 		AA0000000000000000000043 /* AudioBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001B /* AudioBackend.swift */; };
 		AA0000000000000000000044 /* SystemSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001E /* SystemSettings.swift */; };
+		AA0000000000000000000045 /* AudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000025 /* AudioApp.swift */; };
+		AA0000000000000000000046 /* AudioChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000026 /* AudioChannel.swift */; };
+		AA0000000000000000000047 /* GainSmoother.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000027 /* GainSmoother.swift */; };
+		AA0000000000000000000048 /* AudioDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000028 /* AudioDiscovery.swift */; };
+		AA0000000000000000000049 /* AudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000025 /* AudioApp.swift */; };
+		AA000000000000000000004A /* GainSmoother.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000027 /* GainSmoother.swift */; };
+		AA000000000000000000004B /* ChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000029 /* ChannelTests.swift */; };
+		AA000000000000000000004C /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002A /* Log.swift */; };
+		AA000000000000000000004D /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002A /* Log.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +46,12 @@
 		AA0000000000000000000022 /* MixerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerPanel.swift; sourceTree = "<group>"; };
 		AA0000000000000000000023 /* BossAudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BossAudioApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000024 /* MixerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000025 /* AudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioApp.swift; sourceTree = "<group>"; };
+		AA0000000000000000000026 /* AudioChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioChannel.swift; sourceTree = "<group>"; };
+		AA0000000000000000000027 /* GainSmoother.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GainSmoother.swift; sourceTree = "<group>"; };
+		AA0000000000000000000028 /* AudioDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDiscovery.swift; sourceTree = "<group>"; };
+		AA0000000000000000000029 /* ChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelTests.swift; sourceTree = "<group>"; };
+		AA000000000000000000002A /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Log.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +109,11 @@
 				AA000000000000000000001F /* CoreAudioSupport.swift */,
 				AA0000000000000000000020 /* PermissionProbe.swift */,
 				AA0000000000000000000021 /* CoreAudioBackend.swift */,
+				AA0000000000000000000025 /* AudioApp.swift */,
+				AA0000000000000000000026 /* AudioChannel.swift */,
+				AA0000000000000000000027 /* GainSmoother.swift */,
+				AA0000000000000000000028 /* AudioDiscovery.swift */,
+				AA000000000000000000002A /* Log.swift */,
 				AA0000000000000000000022 /* MixerPanel.swift */,
 				AA0000000000000000000023 /* BossAudioApp.swift */,
 			);
@@ -104,6 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000024 /* MixerTests.swift */,
+				AA0000000000000000000029 /* ChannelTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -211,6 +232,11 @@
 				AA0000000000000000000034 /* CoreAudioSupport.swift in Sources */,
 				AA0000000000000000000035 /* PermissionProbe.swift in Sources */,
 				AA0000000000000000000036 /* CoreAudioBackend.swift in Sources */,
+				AA0000000000000000000045 /* AudioApp.swift in Sources */,
+				AA0000000000000000000046 /* AudioChannel.swift in Sources */,
+				AA0000000000000000000047 /* GainSmoother.swift in Sources */,
+				AA0000000000000000000048 /* AudioDiscovery.swift in Sources */,
+				AA000000000000000000004C /* Log.swift in Sources */,
 				AA0000000000000000000037 /* MixerPanel.swift in Sources */,
 				AA0000000000000000000038 /* BossAudioApp.swift in Sources */,
 			);
@@ -225,6 +251,10 @@
 				AA0000000000000000000042 /* PermissionState.swift in Sources */,
 				AA0000000000000000000043 /* AudioBackend.swift in Sources */,
 				AA0000000000000000000044 /* SystemSettings.swift in Sources */,
+				AA0000000000000000000049 /* AudioApp.swift in Sources */,
+				AA000000000000000000004A /* GainSmoother.swift in Sources */,
+				AA000000000000000000004D /* Log.swift in Sources */,
+				AA000000000000000000004B /* ChannelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
