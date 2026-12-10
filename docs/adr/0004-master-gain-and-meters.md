@@ -50,6 +50,6 @@ multiply does not add a second clip stage.
 - Meters are read on the main thread; the IOProc only publishes a peak and never
   formats or draws. Because the meter is pre-gain, muting a Channel does not make
   a still-playing App look silent.
-- Master is not persisted in this ticket; it starts at 100% and unmuted. Per-app
-  persistence, including mute, remains ticket #8, so a returning App starts at
-  100% and unmuted for now.
+- Master is not persisted; it starts at 100% and unmuted on every launch.
+  Per-app Volume and mute are persisted by bundle ID (ADR-0006), so a returning
+  App starts at the level the person left it at.

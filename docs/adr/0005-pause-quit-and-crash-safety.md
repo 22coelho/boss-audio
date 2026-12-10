@@ -6,7 +6,9 @@ end that state. Pause and quit can run code; a force-kill cannot. This ADR
 records the teardown order, what each path does, and the measurement that shows
 a force-kill restores direct audio.
 
-Status: accepted (2026-12-10).
+Status: accepted (2026-12-10). Superseded in part by ADR-0006: per-app Volume
+and mute are now persisted by bundle ID, so an App that stopped while paused
+returns at its stored level.
 
 ## Decision
 
@@ -16,12 +18,13 @@ Status: accepted (2026-12-10).
   what lifts `.mutedWhenTapped`; a Tap must never outlive the reader that applies
   gain. `Mixer` closes every Channel through this one path.
 - **Pause** closes every Channel and stops discovery, so every App plays
-  directly. It holds each Channel's Volume and mute in memory, persists the
-  paused state, and does not touch the Master or macOS System Volume.
+  directly. Each Channel's Volume and mute are already persisted by bundle ID
+  (ADR-0006); Pause persists the paused state and does not touch the Master or
+  macOS System Volume.
 - **Resume** restarts discovery. The first report rebuilds a Channel for every
-  App that is still Audible, at the held Volume, mute and Master gain. Those
-  settings are for that one Resume only: an App that stopped while paused returns
-  at 100% and unmuted, like any returning App.
+  App that is still Audible, at its persisted Volume and mute and the current
+  Master gain. An App that stopped while paused returns at its stored Volume and
+  mute, like any returning App.
 - **Quit** runs the same shutdown from an `NSApplication.willTerminate`
   observer, so the panel's Quit button, Cmd-Q and a logout all restore direct
   output.
@@ -69,7 +72,7 @@ therefore made by observing the audio itself.
   Check Again paths. The spike showed one Channel's teardown does not disturb the
   others, but Pause deliberately closes them all.
 - A paused launch has no audio objects at all, so the first Resume always pays the
-  Permission check and rebuilds at 100% until #8 persists per-app Volume and
-  mute. Master starts at 100% and unmuted on every launch (ADR-0004).
+  Permission check, then rebuilds each Channel at its persisted Volume and mute
+  (ADR-0006). Master starts at 100% and unmuted on every launch (ADR-0004).
 - The manual QA matrix must keep a force-kill case; it is the only path that
   cannot be covered by unit tests.

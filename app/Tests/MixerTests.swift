@@ -80,13 +80,22 @@ final class FakeAudioBackend: AudioBackend {
     }
 }
 
-/// Test double for the persisted Pause Control. Production uses
+/// Test double for the persisted Mixer state. Production uses
 /// `UserDefaultsMixerStateStore`; sharing one instance simulates a relaunch.
 final class InMemoryMixerStateStore: MixerStateStore {
     var isPaused: Bool
+    private(set) var settingsByBundleID: [String: AppSettings] = [:]
 
     init(isPaused: Bool = false) {
         self.isPaused = isPaused
+    }
+
+    func settings(forBundleID bundleID: String) -> AppSettings? {
+        settingsByBundleID[bundleID]
+    }
+
+    func setSettings(_ settings: AppSettings, forBundleID bundleID: String) {
+        settingsByBundleID[bundleID] = settings
     }
 }
 
@@ -789,6 +798,111 @@ final class MixerTests: XCTestCase {
         XCTAssertEqual(appURL?.lastPathComponent, "System Settings.app")
     }
 
+    // Volume and mute are remembered by bundle ID, so both survive a relaunch
+    // of Boss Audio itself.
+    func testVolumeAndMuteSurviveRelaunch() {
+        let store = InMemoryMixerStateStore()
+        let firstBackend = FakeAudioBackend()
+        let first = confirmedMixer(firstBackend, stateStore: store)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        firstBackend.emit(apps: [music])
+        first.setVolume(0.35, for: music.id)
+        first.setMuted(true, for: music.id)
+
+        let backend = FakeAudioBackend()
+        let relaunched = confirmedMixer(backend, stateStore: store)
+        backend.emit(apps: [makeApp(404, name: "Music", bundleID: "com.example.music")])
+
+        XCTAssertEqual(backend.openedGains, [0])
+        XCTAssertEqual(relaunched.channelRows.first?.bundleID, "com.example.music")
+        XCTAssertEqual(relaunched.channelRows.first?.volume, 0.35)
+        XCTAssertEqual(relaunched.channelRows.first?.isMuted, true)
+    }
+
+    // An App that quits and returns has a new PID but the same bundle ID, so it
+    // comes back at the Volume and mute the person left it at.
+    func testVolumeAndMuteSurviveAnAppQuittingAndReturning() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.3, for: music.id)
+        mixer.setMuted(true, for: music.id)
+
+        backend.emit(apps: [])
+        backend.emit(apps: [makeApp(404, name: "Music", bundleID: "com.example.music")])
+
+        XCTAssertEqual(backend.openedGains, [1, 0])
+        XCTAssertEqual(mixer.channelRows.first?.volume, 0.3)
+        XCTAssertEqual(mixer.channelRows.first?.isMuted, true)
+    }
+
+    // A paused launch keeps no Tap until Resume, but the persisted Volume and
+    // mute bring each Channel back at what the person had set.
+    func testPausedRelaunchResumesAtPersistedVolumeAndMute() {
+        let store = InMemoryMixerStateStore()
+        let firstBackend = FakeAudioBackend()
+        let first = confirmedMixer(firstBackend, stateStore: store)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        firstBackend.emit(apps: [music])
+        first.setVolume(0.25, for: music.id)
+        first.setMuted(true, for: music.id)
+        first.pause()
+        XCTAssertTrue(store.isPaused)
+
+        let backend = FakeAudioBackend()
+        let relaunched = makeMixer(backend, stateStore: store)
+        XCTAssertTrue(relaunched.isPaused)
+
+        relaunched.resume()
+        backend.emit(.audioObserved)
+        backend.emit(apps: [makeApp(404, name: "Music", bundleID: "com.example.music")])
+
+        XCTAssertEqual(backend.openedGains, [0])
+        XCTAssertEqual(relaunched.channelRows.first?.volume, 0.25)
+        XCTAssertEqual(relaunched.channelRows.first?.isMuted, true)
+    }
+
+    // Settings are keyed by bundle ID, so one App's level never leaks onto
+    // another App's Channel.
+    func testSettingsDoNotLeakBetweenApps() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        let video = makeApp(202, name: "Video", bundleID: "com.example.video")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.2, for: music.id)
+        mixer.setMuted(true, for: music.id)
+
+        backend.emit(apps: [music, video])
+
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == music.id })?.volume, 0.2)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == music.id })?.isMuted, true)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.volume, 1)
+        XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.isMuted, false)
+        XCTAssertEqual(backend.handlesByPID[music.id]?.gains, [0.2, 0])
+        XCTAssertEqual(backend.handlesByPID[video.id]?.gains, [])
+    }
+
+    // A recycled PID must not let the previous App's in-memory Settings carry
+    // over to a different App; identity is the bundle ID, not the process ID.
+    func testRecycledPIDDoesNotLeakSettingsToAnotherApp() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.2, for: music.id)
+        mixer.setMuted(true, for: music.id)
+
+        let video = makeApp(101, name: "Video", bundleID: "com.example.video", processObjectIDs: [77])
+        backend.emit(apps: [video])
+
+        XCTAssertEqual(mixer.channelRows.first?.bundleID, "com.example.video")
+        XCTAssertEqual(mixer.channelRows.first?.volume, 1)
+        XCTAssertEqual(mixer.channelRows.first?.isMuted, false)
+        XCTAssertEqual(backend.openedGains, [1, 1])
+    }
+
     // Pause hands every App back to direct playback at once: every Channel is
     // closed and discovery stops watching for new ones.
     func testPauseClosesEveryChannelAndStopsDiscovery() {
@@ -813,7 +927,7 @@ final class MixerTests: XCTestCase {
 
     // Pause is not destructive: Resume rebuilds every Channel at its saved
     // Volume, mute and Master gain.
-    func testResumeRebuildsChannelsAtSavedLevels() {
+    func testResumeRebuildsChannelsAtSavedVolumeAndMute() {
         let backend = FakeAudioBackend()
         let mixer = confirmedMixer(backend)
         let music = makeApp(101, name: "Music", bundleID: "com.example.music")
@@ -840,9 +954,9 @@ final class MixerTests: XCTestCase {
         XCTAssertEqual(mixer.channelRows.first(where: { $0.id == video.id })?.isMuted, false)
     }
 
-    // Saved Levels belong to one Resume only. An App that stopped while paused
-    // comes back like any returning App: 100% and unmuted.
-    func testResumeReleasesLevelsForAppsThatDidNotReturn() {
+    // Resume still rebuilds from the saved Volume and mute. An App that stopped
+    // while paused gets the same treatment as any returning App.
+    func testResumeRebuildsAppsThatStoppedWhilePausedAtPersistedVolumeAndMute() {
         let backend = FakeAudioBackend()
         let mixer = confirmedMixer(backend)
         let app = makeApp(101, name: "Music", bundleID: "com.example.music")
@@ -854,12 +968,12 @@ final class MixerTests: XCTestCase {
         backend.emit(apps: [])
         backend.emit(apps: [app])
 
-        XCTAssertEqual(backend.openedGains.last, 1)
-        XCTAssertEqual(mixer.channelRows.first?.volume, 1)
+        XCTAssertEqual(backend.openedGains.last, 0.3)
+        XCTAssertEqual(mixer.channelRows.first?.volume, 0.3)
         XCTAssertEqual(mixer.channelRows.first?.isMuted, false)
     }
 
-    // An App that first appears after Resume has no saved Level.
+    // An App that first appears after Resume has no App Settings.
     func testAppAppearingAfterResumeStartsAtFullVolume() {
         let backend = FakeAudioBackend()
         let mixer = confirmedMixer(backend)
@@ -979,9 +1093,7 @@ final class MixerTests: XCTestCase {
     // The production store round-trips the Pause Control through UserDefaults,
     // which is how the next launch learns the last state.
     func testUserDefaultsStateStorePersistsThePausedFlag() throws {
-        let suiteName = "BossAudioTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeUserDefaults()
 
         let store = UserDefaultsMixerStateStore(defaults: defaults)
         XCTAssertFalse(store.isPaused)
@@ -991,6 +1103,79 @@ final class MixerTests: XCTestCase {
         XCTAssertTrue(UserDefaultsMixerStateStore(defaults: defaults).isPaused)
     }
 
+    // The production store round-trips per-app Volume and mute, keyed by
+    // bundle ID. Writing one App must not disturb another.
+    func testUserDefaultsStateStorePersistsAppSettings() throws {
+        let defaults = try makeUserDefaults()
+
+        let store = UserDefaultsMixerStateStore(defaults: defaults)
+        XCTAssertNil(store.settings(forBundleID: "com.example.music"))
+
+        store.setSettings(AppSettings(volume: 0.4, muted: true), forBundleID: "com.example.music")
+        store.setSettings(AppSettings(volume: 0.8, muted: false), forBundleID: "com.example.video")
+
+        let relaunched = UserDefaultsMixerStateStore(defaults: defaults)
+        XCTAssertEqual(
+            relaunched.settings(forBundleID: "com.example.music"),
+            AppSettings(volume: 0.4, muted: true)
+        )
+        XCTAssertEqual(
+            relaunched.settings(forBundleID: "com.example.video"),
+            AppSettings(volume: 0.8, muted: false)
+        )
+        XCTAssertNil(relaunched.settings(forBundleID: "com.example.unknown"))
+    }
+
+    // Corrupt entries are ignored one at a time: a bad App entry reads as
+    // absent and every other stored entry still applies.
+    func testUserDefaultsStateStoreIgnoresCorruptEntries() throws {
+        let defaults = try makeUserDefaults()
+
+        defaults.set(
+            [
+                "com.example.music": ["volume": "loud", "muted": true],
+                "com.example.video": ["volume": 0.5, "muted": true],
+                "com.example.partial": ["volume": 0.5],
+                "com.example.broken": "not a dictionary",
+                "com.example.boolvolume": ["volume": true, "muted": true],
+                "com.example.numericmute": ["volume": 0.5, "muted": 1.5],
+                "com.example.nan": ["volume": Float.nan, "muted": false]
+            ],
+            forKey: UserDefaultsMixerStateStore.appsKey
+        )
+
+        let store = UserDefaultsMixerStateStore(defaults: defaults)
+
+        XCTAssertNil(store.settings(forBundleID: "com.example.music"))
+        XCTAssertEqual(
+            store.settings(forBundleID: "com.example.video"),
+            AppSettings(volume: 0.5, muted: true)
+        )
+        XCTAssertNil(store.settings(forBundleID: "com.example.partial"))
+        XCTAssertNil(store.settings(forBundleID: "com.example.broken"))
+        XCTAssertNil(store.settings(forBundleID: "com.example.boolvolume"))
+        XCTAssertNil(store.settings(forBundleID: "com.example.numericmute"))
+        XCTAssertNil(store.settings(forBundleID: "com.example.nan"))
+    }
+
+    // A stored Volume is clamped to the 0...1 contract, like the slider.
+    func testUserDefaultsStateStoreClampsStoredVolumes() throws {
+        let defaults = try makeUserDefaults()
+
+        defaults.set(
+            [
+                "com.example.loud": ["volume": 2.5, "muted": false],
+                "com.example.negative": ["volume": -1.0, "muted": false]
+            ],
+            forKey: UserDefaultsMixerStateStore.appsKey
+        )
+
+        let store = UserDefaultsMixerStateStore(defaults: defaults)
+
+        XCTAssertEqual(store.settings(forBundleID: "com.example.loud")?.volume, 1)
+        XCTAssertEqual(store.settings(forBundleID: "com.example.negative")?.volume, 0)
+    }
+
     /// Every test gets its own Pause state, so a machine where the real app was
     /// left paused cannot change the suite's start state.
     private func makeMixer(
@@ -998,6 +1183,17 @@ final class MixerTests: XCTestCase {
         stateStore: MixerStateStore = InMemoryMixerStateStore()
     ) -> Mixer {
         Mixer(backend: backend, stateStore: stateStore)
+    }
+
+    /// A throwaway `UserDefaults` suite, removed when the test ends, so the
+    /// suite never reads or writes the real app's Settings.
+    private func makeUserDefaults() throws -> UserDefaults {
+        let suiteName = "BossAudioTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        return defaults
     }
 
     private func confirmedMixer(

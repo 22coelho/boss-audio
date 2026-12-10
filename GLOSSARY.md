@@ -56,6 +56,12 @@ Silencing a Channel without changing its Volume, so unmuting restores the level
 the person had set.
 _Avoid_: Silence, disable, zero
 
+**App Settings**:
+An App's persisted Volume and Mute, keyed by bundle ID so both survive the App
+quitting and Boss Audio relaunching. An App that has never been adjusted has
+none and starts at 100%, unmuted.
+_Avoid_: Levels, state, preferences
+
 **Level Meter**:
 The live bar on a Channel Row showing the App's own output level, measured before
 Volume, mute and Master.

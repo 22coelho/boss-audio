@@ -4,7 +4,8 @@ The shipping menu-bar app. Ticket #3 added the app shell and the System Audio
 Recording permission gate; #4 added the first live Channel; #5 generalises it to
 one Channel per Audible App, with helper processes grouped under their App; #6
 adds per-app mute, live level meters and a Master that is separate from System
-Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery.
+Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery; #8
+persists each App's Volume and mute by bundle ID.
 
 ## Build and run
 
@@ -59,7 +60,7 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 ## Where things live
 
 - `Mixer.swift` — UI facade, permission states, Channel lifecycle, Volume, mute,
-  Master, meters, the Pause Control and its persisted state.
+  Master, meters, the Pause Control and the persisted App Settings.
 - `AudioApp.swift` — `AudibleApp` identity and pure helper grouping.
 - `AudioDiscovery.swift` — HAL process list, discovery and diagnostics.
 - `AudioChannel.swift` — one live tap, private aggregate, real-time IOProc and
@@ -122,9 +123,11 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   unmute returns to the level the person had set. A muted row shows a slash icon,
   a tinted background and “Muted · N%”, so it is not mistaken for a broken app.
   Changing the slider while muted keeps the new Volume for unmute.
-- Volume and mute are remembered only while that Channel lives; when an app stops
-  being Audible its settings are released, and it returns at 100% and unmuted.
-  Persistence across app and Boss Audio launches is ticket #8.
+- Volume and mute are persisted by bundle ID, so they survive both the app
+  quitting and Boss Audio relaunching. An app that has never been adjusted starts
+  at 100% and unmuted. The entries live in `UserDefaults` under
+  `com.coelho22.boss-audio.mixer.apps`; a corrupt or unknown entry is ignored on
+  its own and never disturbs another app's Channel.
 - Each row's meter is the peak of the App's own output since the last poll, read
   and reset on the main thread 30 times a second while Channels exist. It is
   measured before Volume, mute and Master, so it shows which App is making sound
@@ -150,13 +153,12 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 - **Pause** closes every Channel and stops discovery, so every App plays
   directly. No Tap, private Aggregate Device or IOProc survives, and nothing can
   be left muted. The panel shows Paused, the menu-bar icon changes to
-  `waveform.slash`, and the in-memory Master and per-app Volume and mute are
-  untouched.
+  `waveform.slash`, and Master and the per-app Volume and mute are untouched.
 - **Resume** restarts discovery. The first report recreates each Channel at its
-  held Volume, mute and Master gain. Those settings belong to that one Resume: an
-  App that stopped while paused comes back at 100% and unmuted, like any
-  returning App. A paused launch has no held per-app settings yet (#8), so it
-  rebuilds at 100%; Master starts at 100% and unmuted on every launch
+  persisted Volume and mute and the current Master gain. Settings survive the
+  Pause, the App quitting and a launch of Boss Audio, so a returning App comes
+  back at the level the person left it at; an App that has never been adjusted
+  starts at 100% and unmuted. Master starts at 100% and unmuted on every launch
   (ADR-0004).
 - The active/paused choice is stored in `UserDefaults` under
   `com.coelho22.boss-audio.mixer.isPaused` and read at launch. Starting paused
@@ -247,8 +249,12 @@ happens on the main thread.
       stays, its Volume is preserved, and other rows keep playing.
 - [ ] Play audio from a command-line tool (`afplay`, for example): no row
       appears and its volume is unchanged.
-- [ ] Stop the controlled app: its row disappears; play it again and a fresh row
-      appears at 100%.
+- [ ] Stop the controlled app: its row disappears; play it again and the row
+      returns at the Volume and mute it had. An app that was never adjusted
+      returns at 100% and unmuted.
+- [ ] Set one app to some Volume and another to mute, quit Boss Audio and
+      relaunch: each app's row returns at its own Volume and mute; the apps do
+      not inherit each other's settings.
 - [ ] Deny, or press **Stop Waiting**: recovery copy and a working System
       Settings link appear; **Try Again** starts a fresh check.
 - [ ] Play no audio: the check times out into recovery, not confirmation.
@@ -259,8 +265,8 @@ happens on the main thread.
       the current Master. Move a slider, Pause and Resume again: the new level is
       kept.
 - [ ] Pause, then quit and relaunch: the app starts paused with no probe and no
-      rows. Press **Resume**: the permission check runs, then rows return at 100%
-      and unmuted (per-app levels across launches are #8).
+      rows. Press **Resume**: the permission check runs, then each row returns at
+      its persisted Volume and mute.
 - [ ] Quit from the panel while rows are visible: the app exits and every app's
       direct audio is restored.
 - [ ] Quit with Cmd-Q while rows are visible: direct audio is restored the same

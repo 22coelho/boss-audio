@@ -15,18 +15,39 @@ struct ChannelRow: Identifiable {
     var meterLevel: Float
 }
 
-/// The persisted Mixer state the next launch must start from.
-///
-/// Only the Pause Control survives across launches in this ticket. Per-app
-/// Volume and mute persistence is #8.
-protocol MixerStateStore: AnyObject {
-    var isPaused: Bool { get set }
+/// One App's remembered Volume and mute, stored by bundle ID so it survives
+/// both the App quitting and Boss Audio relaunching.
+struct AppSettings: Equatable {
+    var volume: Float
+    var muted: Bool
+
+    /// What an App that has never been adjusted starts at.
+    static let `default` = AppSettings(volume: 1, muted: false)
 }
 
-/// Stores the Pause Control in `UserDefaults`, so quitting while paused starts
-/// the next launch paused. Absent means active, which is the first-run default.
+/// The persisted Mixer state the next launch must start from.
+///
+/// The Pause Control and each App's Volume and mute survive across launches.
+/// App Settings are keyed by bundle ID, not PID, because a returning App gets a
+/// new process.
+protocol MixerStateStore: AnyObject {
+    var isPaused: Bool { get set }
+
+    /// The remembered Settings for one App, or nil when it has never been
+    /// adjusted or its stored entry cannot be read.
+    func settings(forBundleID bundleID: String) -> AppSettings?
+    func setSettings(_ settings: AppSettings, forBundleID bundleID: String)
+}
+
+/// Stores the Pause Control and per-App Settings in `UserDefaults`, so quitting
+/// while paused starts the next launch paused and each App returns at its
+/// Volume and mute.
 final class UserDefaultsMixerStateStore: MixerStateStore {
-    private static let key = "com.coelho22.boss-audio.mixer.isPaused"
+    private static let pausedKey = "com.coelho22.boss-audio.mixer.isPaused"
+    /// A dictionary keyed by bundle ID. Each value is a small dictionary with
+    /// `volume` and `muted`; an entry that does not parse is ignored on its own.
+    /// Internal so the unit suite can seed corrupt entries directly.
+    static let appsKey = "com.coelho22.boss-audio.mixer.apps"
 
     private let defaults: UserDefaults
 
@@ -35,8 +56,54 @@ final class UserDefaultsMixerStateStore: MixerStateStore {
     }
 
     var isPaused: Bool {
-        get { defaults.bool(forKey: Self.key) }
-        set { defaults.set(newValue, forKey: Self.key) }
+        get { defaults.bool(forKey: Self.pausedKey) }
+        set { defaults.set(newValue, forKey: Self.pausedKey) }
+    }
+
+    func settings(forBundleID bundleID: String) -> AppSettings? {
+        guard !bundleID.isEmpty,
+              let apps = defaults.dictionary(forKey: Self.appsKey),
+              let entry = apps[bundleID] as? [String: Any],
+              let volume = numericValue(entry["volume"]),
+              let muted = booleanValue(entry["muted"])
+        else { return nil }
+
+        let level = volume.floatValue
+        // A non-finite Volume is corrupt, not a level the audio path can use.
+        guard level.isFinite else { return nil }
+
+        return AppSettings(
+            volume: min(1, max(0, level)),
+            muted: muted
+        )
+    }
+
+    func setSettings(_ settings: AppSettings, forBundleID bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+
+        var apps = defaults.dictionary(forKey: Self.appsKey) ?? [:]
+        apps[bundleID] = [
+            "volume": settings.volume,
+            "muted": settings.muted
+        ]
+        defaults.set(apps, forKey: Self.appsKey)
+    }
+
+    /// A numeric plist value. A Bool also bridges to `NSNumber`, so the Core
+    /// Foundation type is checked rather than a Swift cast.
+    private func numericValue(_ value: Any?) -> NSNumber? {
+        guard let value,
+              CFGetTypeID(value as CFTypeRef) == CFNumberGetTypeID()
+        else { return nil }
+        return value as? NSNumber
+    }
+
+    private func booleanValue(_ value: Any?) -> Bool? {
+        guard let value,
+              CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID(),
+              let number = value as? NSNumber
+        else { return nil }
+        return number.boolValue
     }
 }
 
@@ -45,7 +112,8 @@ final class UserDefaultsMixerStateStore: MixerStateStore {
 /// One Channel per Audible App, and every Channel is independent (ADR-0002):
 /// adding or removing one never rebuilds another. A Channel is rebuilt only
 /// when its own App's Audio Processes change, because a Tap's process list is
-/// fixed at creation. Volume and mute carry across that rebuild.
+/// fixed at creation. Volume and mute carry across that rebuild, and the
+/// persisted Settings bring them back when the App or Boss Audio relaunches.
 @Observable
 final class Mixer {
     private(set) var permission: PermissionState = .needsPermission
@@ -57,30 +125,20 @@ final class Mixer {
     private(set) var masterMuted = false
 
     /// The Pause Control. While paused no Channel exists, so every App plays
-    /// directly; Resume rebuilds the Channels at their saved levels.
+    /// directly; Resume rebuilds the Channels at their persisted Volume and
+    /// mute.
     private(set) var isPaused: Bool
 
     private let backend: AudioBackend
     private let stateStore: MixerStateStore
     private var channels: [pid_t: LiveChannel] = [:]
-    /// The Volume and mute of the Channels closed by Pause, keyed by App. The
-    /// first discovery report after Resume applies them; any App that did not
-    /// come back is released, matching the normal "stops being Audible"
-    /// behaviour.
-    private var pausedSettings: [pid_t: ChannelSettings] = [:]
     private var meterTimer: Timer?
     private var terminationObserver: NSObjectProtocol?
 
     private struct LiveChannel {
         var app: AudibleApp
         let handle: ChannelHandle
-        var volume: Float
-        var muted: Bool
-    }
-
-    private struct ChannelSettings {
-        var volume: Float
-        var muted: Bool
+        var settings: AppSettings
     }
 
     init(backend: AudioBackend, stateStore: MixerStateStore = UserDefaultsMixerStateStore()) {
@@ -140,7 +198,8 @@ final class Mixer {
     /// Applies a Volume in `0...1` to one Channel. The backend ramps.
     func setVolume(_ volume: Float, for appID: pid_t) {
         let clamped = min(1, max(0, volume))
-        guard let channel = updateChannel(appID, { $0.volume = clamped }) else { return }
+        guard let channel = updateChannel(appID, { $0.settings.volume = clamped }) else { return }
+        saveSettings(of: channel)
         Log.debug("volume: \(channel.app.name) = \(clamped)")
     }
 
@@ -163,24 +222,23 @@ final class Mixer {
     /// Mutes or unmutes one Channel. Mute silences it without discarding its
     /// Volume, so unmute returns to the level the person had set.
     func setMuted(_ muted: Bool, for appID: pid_t) {
-        guard let channel = updateChannel(appID, { $0.muted = muted }) else { return }
+        guard let channel = updateChannel(appID, { $0.settings.muted = muted }) else { return }
+        saveSettings(of: channel)
         Log.debug("mute: \(channel.app.name) = \(muted)")
     }
 
     /// The Pause Control: closes every Channel, so the Apps play directly.
     ///
-    /// The Volume and mute each Channel had are kept for Resume, but no Tap or
-    /// Aggregate Device survives, so nothing can be left muted. The Paused state
-    /// is persisted before anything is torn down, so a crash mid-Pause still
-    /// starts paused next time (with no Channels to restore).
+    /// The Volume and mute each Channel had are already persisted by bundle ID,
+    /// so Resume (or a later launch) rebuilds each returning App at its level.
+    /// No Tap or Aggregate Device survives, so nothing can be left muted. The
+    /// Paused state is persisted before anything is torn down, so a crash
+    /// mid-Pause still starts paused next time.
     func pause() {
         guard !isPaused, permission == .confirmed else { return }
 
         isPaused = true
         stateStore.isPaused = true
-        pausedSettings = channels.mapValues {
-            ChannelSettings(volume: $0.volume, muted: $0.muted)
-        }
         releaseChannels()
         Log.notice("mixer paused")
     }
@@ -188,7 +246,7 @@ final class Mixer {
     /// Leaves the Paused state and rebuilds the mix.
     ///
     /// With Permission already confirmed, Discovery restarts and the first
-    /// report recreates every Channel at its held Volume and mute. After a
+    /// report recreates every Channel at its persisted Volume and mute. After a
     /// launch in the Paused state, Permission is not yet confirmed, so Resume
     /// runs the Permission Probe and the normal gate applies.
     func resume() {
@@ -210,7 +268,6 @@ final class Mixer {
     func shutdown() {
         backend.stopPermissionProbe()
         releaseChannels()
-        pausedSettings.removeAll()
     }
 
     /// Reads each Channel's peak since the last poll and publishes it on the
@@ -257,15 +314,10 @@ final class Mixer {
     ///
     /// Apps that stopped leave; apps that started join; existing Channels keep
     /// their handle and Volume. Only a changed process set forces that one
-    /// Channel to be rebuilt, and no other Channel is touched.
+    /// Channel to be rebuilt, and no other Channel is touched. A Channel that
+    /// opens uses the App's persisted Settings, or the 100% / unmuted default
+    /// when the App has never been adjusted.
     private func reconcile(with apps: [AudibleApp]) {
-        // Resume rebuilds from the Volume and mute held by Pause. Only the first
-        // report
-        // after Resume can claim them; an App that did not come back is
-        // released like any App that stopped being Audible.
-        let resumeSettings = pausedSettings
-        pausedSettings.removeAll()
-
         let audibleIDs = Set(apps.map(\.id))
 
         for (id, channel) in channels where !audibleIDs.contains(id) {
@@ -278,14 +330,15 @@ final class Mixer {
         rows.reserveCapacity(apps.count)
 
         for app in apps {
-            if var live = channels[app.id] {
+            // Identity is the bundle ID. A recycled PID must not let the
+            // previous App's in-memory Settings carry over to a different App.
+            if var live = channels[app.id], live.app.bundleID == app.bundleID {
                 if Set(live.app.processObjectIDs) != Set(app.processObjectIDs) {
-                    let volume = live.volume
-                    let muted = live.muted
+                    let settings = live.settings
                     live.handle.close()
                     channels[app.id] = nil
                     Log.notice("channel row rebuilt: \(app.name)")
-                    if let row = openChannel(for: app, volume: volume, muted: muted) {
+                    if let row = openChannel(for: app, settings: settings) {
                         rows.append(row)
                     }
                 } else {
@@ -293,12 +346,14 @@ final class Mixer {
                     channels[app.id] = live
                     rows.append(row(for: live))
                 }
-            } else if let row = openChannel(
-                for: app,
-                volume: resumeSettings[app.id]?.volume ?? 1,
-                muted: resumeSettings[app.id]?.muted ?? false
-            ) {
-                rows.append(row)
+            } else {
+                if let stale = channels.removeValue(forKey: app.id) {
+                    stale.handle.close()
+                    Log.notice("channel row closed: \(stale.app.name)")
+                }
+                if let row = openChannel(for: app, settings: savedSettings(for: app)) {
+                    rows.append(row)
+                }
             }
         }
 
@@ -308,13 +363,21 @@ final class Mixer {
         }
     }
 
-    private func openChannel(for app: AudibleApp, volume: Float, muted: Bool) -> ChannelRow? {
-        let gain = appliedGain(volume: volume, muted: muted)
+    private func savedSettings(for app: AudibleApp) -> AppSettings {
+        stateStore.settings(forBundleID: app.bundleID) ?? .default
+    }
+
+    private func saveSettings(of channel: LiveChannel) {
+        stateStore.setSettings(channel.settings, forBundleID: channel.app.bundleID)
+    }
+
+    private func openChannel(for app: AudibleApp, settings: AppSettings) -> ChannelRow? {
+        let gain = appliedGain(settings)
         guard let handle = backend.openChannel(for: app, gain: gain) else {
             Log.error("mixer: could not open a channel for \(app.name)")
             return nil
         }
-        let live = LiveChannel(app: app, handle: handle, volume: volume, muted: muted)
+        let live = LiveChannel(app: app, handle: handle, settings: settings)
         channels[app.id] = live
         startMeterUpdates()
         Log.notice("channel row opened: \(app.name)")
@@ -332,16 +395,16 @@ final class Mixer {
             name: channel.app.name,
             bundleID: channel.app.bundleID,
             icon: channel.app.icon,
-            volume: channel.volume,
-            isMuted: channel.muted,
+            volume: channel.settings.volume,
+            isMuted: channel.settings.muted,
             meterLevel: meterLevel
         )
     }
 
     /// The single gain the real-time path applies: Channel Volume times Master,
     /// silenced by either mute. One multiply in the audio callback.
-    private func appliedGain(volume: Float, muted: Bool) -> Float {
-        muted ? 0 : volume * masterGain
+    private func appliedGain(_ settings: AppSettings) -> Float {
+        settings.muted ? 0 : settings.volume * masterGain
     }
 
     /// Changes one live Channel, mirrors Volume and mute onto its row, and
@@ -357,13 +420,11 @@ final class Mixer {
         channels[appID] = channel
 
         if let index = channelRows.firstIndex(where: { $0.id == appID }) {
-            channelRows[index].volume = channel.volume
-            channelRows[index].isMuted = channel.muted
+            channelRows[index].volume = channel.settings.volume
+            channelRows[index].isMuted = channel.settings.muted
         }
 
-        channel.handle.setGain(
-            appliedGain(volume: channel.volume, muted: channel.muted)
-        )
+        channel.handle.setGain(appliedGain(channel.settings))
         return channel
     }
 
@@ -373,9 +434,7 @@ final class Mixer {
 
     private func applyMasterGain() {
         for channel in channels.values {
-            channel.handle.setGain(
-                appliedGain(volume: channel.volume, muted: channel.muted)
-            )
+            channel.handle.setGain(appliedGain(channel.settings))
         }
     }
 
