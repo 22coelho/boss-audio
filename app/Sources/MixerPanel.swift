@@ -24,7 +24,7 @@ struct MixerPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: "waveform")
+            Image(systemName: PanelPresentation.brandSymbolName)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
@@ -312,15 +312,19 @@ struct MixerPanel: View {
     /// capsule as well as the orange tint, so the state survives greyscale,
     /// colour blindness and a quick glance.
     private func volumeBadge(_ row: ChannelRow) -> some View {
-        Text(PanelPresentation.volumeLabel(volume: row.volume, muted: row.isMuted))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(row.isMuted ? .orange : .secondary)
+        volumeText(volume: row.volume, muted: row.isMuted)
             .padding(.horizontal, row.isMuted ? 6 : 0)
             .padding(.vertical, row.isMuted ? 2 : 0)
             .background(
                 Capsule()
                     .fill(Color.orange.opacity(row.isMuted ? 0.18 : 0))
             )
+    }
+
+    private func volumeText(volume: Float, muted: Bool) -> some View {
+        Text(PanelPresentation.volumeLabel(volume: volume, muted: muted))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(muted ? .orange : .secondary)
             .accessibilityHidden(true)
     }
 
@@ -363,15 +367,10 @@ struct MixerPanel: View {
 
                 Spacer(minLength: 6)
 
-                Text(
-                    PanelPresentation.volumeLabel(
-                        volume: mixer.masterVolume,
-                        muted: mixer.masterMuted
-                    )
+                volumeText(
+                    volume: mixer.masterVolume,
+                    muted: mixer.masterMuted
                 )
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(mixer.masterMuted ? .orange : .secondary)
-                .accessibilityHidden(true)
 
                 muteButton(isMuted: mixer.masterMuted, name: "Master") {
                     mixer.setMasterMuted(!mixer.masterMuted)

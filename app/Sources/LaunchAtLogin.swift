@@ -27,15 +27,20 @@ protocol LaunchAtLoginService: AnyObject {
 
 final class SystemLaunchAtLoginService: LaunchAtLoginService {
     var status: LaunchAtLoginStatus {
-        switch SMAppService.mainApp.status {
-        case .notRegistered:
+        Self.mapped(SMAppService.mainApp.status)
+    }
+
+    /// `.notFound` means no Login Item exists for this copy, which is exactly
+    /// the state a toggle should let the person try to change. Only a status
+    /// this code does not understand disables the control.
+    static func mapped(_ status: SMAppService.Status) -> LaunchAtLoginStatus {
+        switch status {
+        case .notRegistered, .notFound:
             .disabled
         case .enabled:
             .enabled
         case .requiresApproval:
             .requiresApproval
-        case .notFound:
-            .unavailable
         @unknown default:
             .unavailable
         }
@@ -106,10 +111,14 @@ final class LaunchAtLogin {
     }
 
     /// Reads the current status again, so approval granted in System Settings
-    /// is reflected without relaunching.
+    /// is reflected without relaunching. A failure message survives until the
+    /// Login Item actually changes, so reopening the panel does not erase it.
     func refresh() {
-        lastError = nil
-        status = service.status
+        let current = service.status
+        if current != status {
+            lastError = nil
+        }
+        status = current
     }
 
     func openSystemSettings() {

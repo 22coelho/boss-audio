@@ -30,6 +30,10 @@ struct BossAudioApp: App {
         }
     }
 
+    private var menuBarAccessibilityLabel: String {
+        PanelPresentation.menuBarAccessibilityLabel(isSuspended: mixer.isSuspended)
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MixerPanel(mixer: mixer, launchAtLogin: launchAtLogin)
@@ -43,16 +47,8 @@ struct BossAudioApp: App {
                 )
             )
             .symbolRenderingMode(.monochrome)
-            .help(
-                PanelPresentation.menuBarAccessibilityLabel(
-                    isSuspended: mixer.isSuspended
-                )
-            )
-            .accessibilityLabel(
-                PanelPresentation.menuBarAccessibilityLabel(
-                    isSuspended: mixer.isSuspended
-                )
-            )
+            .help(menuBarAccessibilityLabel)
+            .accessibilityLabel(menuBarAccessibilityLabel)
         }
         .menuBarExtraStyle(.window)
     }

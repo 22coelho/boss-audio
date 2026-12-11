@@ -244,17 +244,22 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   percentage are hidden from VoiceOver so they do not repeat or interrupt it.
   Master and its Slider follow the same pattern.
 - The panel takes keyboard focus when it opens: the app activates and the
-  panel’s window becomes key. Tab then moves through each row’s Slider and mute
-  button, Space toggles the focused control, and the arrow keys adjust a focused
-  Slider. `focusSection()` keeps each row, Master, the action buttons and the
-  footer as coherent focus groups.
+  panel’s window becomes key. With macOS Keyboard Navigation enabled, Tab then
+  moves through each row’s Slider and mute button, Space toggles the focused
+  control, and the arrow keys adjust a focused Slider. `focusSection()` keeps
+  each row, Master, the action buttons and the footer as coherent focus groups.
 - **Launch at Login** is a switch backed by `SMAppService.mainApp` and defaults
   off: the status is read at launch, but nothing is registered unless the person
   turns it on. If macOS reports `requiresApproval`, the switch stays on and the
   panel offers **Open Login Items**. A failed registration is shown in the panel
-  instead of silently flipping the switch back.
+  instead of silently flipping the switch back. A `.notFound` status is treated
+  as not registered, so the toggle can still attempt registration and surface
+  the error.
 - Registration survives relaunches because it lives in the system’s Login Items,
   not in `UserDefaults`. Turning the switch off unregisters it.
+- A Debug copy under `build/DerivedData` may not be eligible for Login Item
+  registration. Verify the real path with the app installed and launched from
+  `/Applications`.
 
 ## Debugging the audio path
 
@@ -306,6 +311,8 @@ happens on the main thread.
       longer starts.
 - [ ] If macOS requires approval, the panel says so and Open Login Items opens
       the right pane; approving there is reflected when the panel reopens.
+- [ ] Launch at Login checks use the app installed and launched from
+      `/Applications`; the Debug build under `build/DerivedData` may be refused.
 - [ ] First run: explanation and the button are present; pressing it shows the
       macOS System Audio Recording prompt.
 - [ ] Grant, then play audio in another app: panel reaches “Permission
@@ -320,9 +327,10 @@ happens on the main thread.
 - [ ] Move a muted app's slider, then unmute: the new level takes effect.
 - [ ] VoiceOver pass: each row announces app name, Volume and mute state; its
       slider is adjustable; Master and every mute button are reachable.
-- [ ] Keyboard pass: Tab reaches each row, Master, the buttons and the Launch at
-      Login toggle; the arrow keys adjust a focused slider; Space toggles mute;
-      no control requires a mouse.
+- [ ] Keyboard pass (turn on System Settings › Keyboard › Keyboard navigation):
+      Tab reaches each row, Master, the buttons and the Launch at Login toggle;
+      the arrow keys adjust a focused slider; Space toggles mute; no control
+      requires a mouse.
 - [ ] Each playing row's meter moves with that app and falls to zero when the app
       goes silent; one row's meter never follows another app. Turning that row
       down or muting it does not stop its meter.

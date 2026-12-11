@@ -1,3 +1,4 @@
+import ServiceManagement
 import XCTest
 
 private struct TestError: Error {}
@@ -142,5 +143,29 @@ final class LaunchAtLoginTests: XCTestCase {
 
         XCTAssertNil(model.lastError)
         XCTAssertTrue(model.isOn)
+    }
+
+    func testRefreshKeepsAFailureUntilTheLoginItemChanges() {
+        let service = FakeLaunchAtLoginService(status: .disabled)
+        service.registerError = TestError()
+        let model = LaunchAtLogin(service: service)
+
+        model.setEnabled(true)
+        XCTAssertNotNil(model.lastError)
+
+        model.refresh()
+
+        XCTAssertNotNil(model.lastError)
+        XCTAssertFalse(model.isOn)
+    }
+
+    func testNotFoundIsTreatedAsNotRegisteredSoThePersonCanTry() {
+        XCTAssertEqual(SystemLaunchAtLoginService.mapped(.notFound), .disabled)
+        XCTAssertEqual(SystemLaunchAtLoginService.mapped(.notRegistered), .disabled)
+        XCTAssertEqual(SystemLaunchAtLoginService.mapped(.enabled), .enabled)
+        XCTAssertEqual(
+            SystemLaunchAtLoginService.mapped(.requiresApproval),
+            .requiresApproval
+        )
     }
 }

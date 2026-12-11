@@ -25,7 +25,7 @@ final class PanelPresentationTests: XCTestCase {
     func testVoiceOverValuesNameVolumeAndMute() {
         XCTAssertEqual(
             PanelPresentation.accessibilityValue(volume: 0.4, muted: false),
-            "40 percent"
+            "40 percent, unmuted"
         )
         XCTAssertEqual(
             PanelPresentation.accessibilityValue(volume: 0.4, muted: true),
@@ -38,6 +38,14 @@ final class PanelPresentationTests: XCTestCase {
                 muted: true
             ),
             "Slack, 40 percent, muted"
+        )
+        XCTAssertEqual(
+            PanelPresentation.channelAccessibilityLabel(
+                name: "Slack",
+                volume: 0.4,
+                muted: false
+            ),
+            "Slack, 40 percent, unmuted"
         )
     }
 

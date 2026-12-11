@@ -2,8 +2,11 @@ import Foundation
 
 /// Pure presentation strings shared by the panel and the menu-bar item.
 enum PanelPresentation {
+    /// The brand symbol, also the active menu-bar item.
+    static let brandSymbolName = "waveform"
+
     static func menuBarSymbolName(isSuspended: Bool) -> String {
-        isSuspended ? "waveform.slash" : "waveform"
+        isSuspended ? "waveform.slash" : brandSymbolName
     }
 
     static func menuBarAccessibilityLabel(isSuspended: Bool) -> String {
@@ -24,10 +27,11 @@ enum PanelPresentation {
         return muted ? "Muted · \(value)" : value
     }
 
-    /// Spelled-out percent for VoiceOver, which reads “40%” poorly.
+    /// Spelled-out percent for VoiceOver, which reads “40%” poorly. The state is
+    /// always spoken, so an unmuted row is not merely a row with no “muted”.
     static func accessibilityValue(volume: Float, muted: Bool) -> String {
         let value = "\(percent(volume: volume)) percent"
-        return muted ? "\(value), muted" : value
+        return "\(value), \(muted ? "muted" : "unmuted")"
     }
 
     /// The one announcement that carries an app, its Volume and its mute state.
