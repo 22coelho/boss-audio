@@ -30,8 +30,8 @@ struct BossAudioApp: App {
         MenuBarExtra {
             MixerPanel(mixer: mixer)
         } label: {
-            Image(systemName: mixer.isPaused ? "waveform.slash" : "speaker.wave.2.fill")
-                .accessibilityLabel(mixer.isPaused ? "Boss Audio, paused" : "Boss Audio")
+            Image(systemName: mixer.isSuspended ? "waveform.slash" : "speaker.wave.2.fill")
+                .accessibilityLabel(mixer.isSuspended ? "Boss Audio, paused" : "Boss Audio")
         }
         .menuBarExtraStyle(.window)
     }

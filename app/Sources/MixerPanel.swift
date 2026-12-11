@@ -38,6 +38,13 @@ struct MixerPanel: View {
     private var content: some View {
         if mixer.isPaused {
             paused
+        } else if mixer.permission == .checking {
+            // A Recovery retry keeps its reason until the outcome, but the
+            // panel shows progress instead of a Try Again button that cannot
+            // act. Stop Waiting then returns to the explanation.
+            checking
+        } else if let recovery = mixer.recovery {
+            recoveryView(recovery)
         } else {
             switch mixer.permission {
             case .needsPermission:
@@ -52,6 +59,64 @@ struct MixerPanel: View {
                 noOutputDevice
             }
         }
+    }
+
+    /// A Recovery paused the Mixer after the audio environment changed. No Tap
+    /// is alive, so every App is already playing directly; this screen says so
+    /// before explaining what went wrong.
+    private func recoveryView(_ reason: RecoveryReason) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Mixer paused", systemImage: "pause.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
+
+            explanation("Boss Audio handed every app back to direct playback, so nothing is stuck silent.")
+
+            switch reason {
+            case .accessUnconfirmed:
+                explanation(
+                    "The audio output changed and Boss Audio couldn't confirm System Audio Recording access. Access may have been revoked, or nothing was playing at that moment."
+                )
+
+                Text(
+                    "Play audio in another app and choose Try Again. If it still can't hear audio, open System Settings › Privacy & Security › Screen & System Audio Recording and turn on Boss Audio."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    tryAgainButton
+
+                    Button("Open System Settings") {
+                        SystemSettings.openAudioRecording()
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens the system audio recording privacy pane")
+                }
+
+            case .audioUnavailable:
+                explanation(
+                    "Boss Audio couldn't reconnect to the audio output after it changed. Connect an output device or choose one in System Settings › Sound."
+                )
+
+                tryAgainButton
+            }
+        }
+    }
+
+    private func explanation(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var tryAgainButton: some View {
+        Button("Try Again") {
+            mixer.verifyPermission()
+        }
+        .buttonStyle(.borderedProminent)
     }
 
     /// Paused is its own screen: no Tap exists, so every App is playing

@@ -12,6 +12,21 @@ enum PermissionProbeOutcome: Equatable, Sendable {
     case failed
 }
 
+/// A change in the audio environment that invalidates every live Channel.
+///
+/// A Channel is bound to an output device and to Audio Process objects, both of
+/// which can disappear without the App noticing. Recovery tears the Channels
+/// down and re-gates Permission before rebuilding (ADR-0007).
+enum AudioEnvironmentChange: Equatable, Sendable {
+    /// The system default output device changed: headphones, an unplug or a
+    /// switch in System Settings.
+    case outputDeviceChanged
+    /// The Mac woke from sleep, so devices and IOProcs may have been reset.
+    case wokeFromSleep
+    /// `coreaudiod` restarted. Every HAL object and listener is gone.
+    case systemAudioRestarted
+}
+
 /// A live path for one app: its Tap, private Aggregate Device and IOProc.
 protocol ChannelHandle: AnyObject {
     /// Applies an effective gain in `0...1`. The `Mixer` combines Channel
@@ -43,6 +58,11 @@ protocol AudioBackend: AnyObject {
     /// Reports the current Audible apps on the main thread whenever the set
     /// changes. The array is empty when nothing is Audible.
     var onAudibleAppsChanged: (([AudibleApp]) -> Void)? { get set }
+
+    /// Reports a change that invalidates every live Channel, on the main
+    /// thread. The `Mixer` ignores events while the Pause Control is engaged or
+    /// before Permission is confirmed.
+    var onAudioEnvironmentChanged: ((AudioEnvironmentChange) -> Void)? { get set }
 
     func startPermissionProbe()
     func stopPermissionProbe()

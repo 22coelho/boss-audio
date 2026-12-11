@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 
@@ -6,9 +7,14 @@ import Foundation
 /// The probe creates a private, explicitly unmuted tap. It reports
 /// `audioObserved` only after non-silent input buffers are seen, never from an
 /// `OSStatus` alone.
+///
+/// It also watches the audio environment: the default output device, a
+/// `coreaudiod` restart and system wake all invalidate live Channels and are
+/// reported to the `Mixer` for Recovery (ADR-0007).
 final class CoreAudioBackend: AudioBackend {
     var onPermissionProbeOutcome: ((PermissionProbeOutcome) -> Void)?
     var onAudibleAppsChanged: (([AudibleApp]) -> Void)?
+    var onAudioEnvironmentChanged: ((AudioEnvironmentChange) -> Void)?
 
     private let verificationTimeout: TimeInterval
     private let silenceThreshold: Float
@@ -18,6 +24,27 @@ final class CoreAudioBackend: AudioBackend {
 
     private var discoveryTimer: Timer?
     private var lastAudibleApps: [AudibleApp]?
+    /// Set while Discovery is wanted. The first report is synchronous and may
+    /// stop Discovery again, so the timer is installed only if this is still
+    /// true afterwards.
+    private var isDiscovering = false
+
+    private struct EnvironmentListener {
+        let objectID: AudioObjectID
+        let address: AudioObjectPropertyAddress
+        let block: AudioObjectPropertyListenerBlock
+    }
+
+    private var environmentListeners: [EnvironmentListener] = []
+    private var wakeObserver: NSObjectProtocol?
+    private var environmentMonitoringComplete = false
+
+    /// Time given to `coreaudiod` after a reset before the new HAL graph is
+    /// probed and the listeners are re-established.
+    private static let serviceRestartSettleDelay: TimeInterval = 0.5
+    /// How many times listener registration is retried while `coreaudiod`
+    /// finishes coming back after a reset.
+    private static let serviceRestartRegistrationAttempts = 5
 
     init(verificationTimeout: TimeInterval = 25, silenceThreshold: Float = 0.0001) {
         self.verificationTimeout = verificationTimeout
@@ -28,12 +55,18 @@ final class CoreAudioBackend: AudioBackend {
         timer?.invalidate()
         probe?.destroy()
         discoveryTimer?.invalidate()
+        stopMonitoringEnvironment()
     }
 
     // MARK: Permission probe
 
     func startPermissionProbe() {
         stopPermissionProbe()
+        // Monitoring starts with the first probe, after the Mixer has wired its
+        // callback, and then lives for as long as the backend.
+        if !environmentMonitoringComplete {
+            startMonitoringEnvironment()
+        }
         Log.info("permission probe: starting")
 
         guard let device = defaultOutputDevice(), let outputUID = deviceUID(device) else {
@@ -89,7 +122,12 @@ final class CoreAudioBackend: AudioBackend {
     func startDiscovery() {
         stopDiscovery()
         Log.info("discovery: started")
+        isDiscovering = true
         refreshAudibleApps()
+
+        // A report can stop Discovery again (a Recovery that cannot rebuild).
+        // Do not install a timer that would keep polling after that.
+        guard isDiscovering else { return }
 
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refreshAudibleApps()
@@ -99,6 +137,7 @@ final class CoreAudioBackend: AudioBackend {
     }
 
     func stopDiscovery() {
+        isDiscovering = false
         discoveryTimer?.invalidate()
         discoveryTimer = nil
         lastAudibleApps = nil
@@ -121,6 +160,113 @@ final class CoreAudioBackend: AudioBackend {
             return nil
         }
         return channel
+    }
+
+    // MARK: Environment monitoring
+
+    /// Registers the HAL property listeners and the wake observer that tell the
+    /// `Mixer` its Channels are stale. Returns false when the HAL refused one of
+    /// them, which happens while `coreaudiod` is still coming back.
+    @discardableResult
+    private func startMonitoringEnvironment() -> Bool {
+        stopMonitoringEnvironment()
+
+        let outputListener = listen(for: kAudioHardwarePropertyDefaultOutputDevice) {
+            [weak self] in
+            self?.report(.outputDeviceChanged)
+        }
+
+        // A reset also drops the listeners themselves. Re-establish them on the
+        // next main-queue turn so the block does not remove itself while it is
+        // running, and give `coreaudiod` a moment to come back before the gate
+        // probes the new graph.
+        let restartListener = listen(for: kAudioHardwarePropertyServiceRestarted) {
+            [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceRestartSettleDelay) {
+                self?.handleServiceRestarted()
+            }
+        }
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.report(.wokeFromSleep)
+        }
+
+        environmentMonitoringComplete = outputListener && restartListener && wakeObserver != nil
+        return environmentMonitoringComplete
+    }
+
+    private func stopMonitoringEnvironment() {
+        environmentMonitoringComplete = false
+        for listener in environmentListeners {
+            var address = listener.address
+            AudioObjectRemovePropertyListenerBlock(
+                listener.objectID,
+                &address,
+                DispatchQueue.main,
+                listener.block
+            )
+        }
+        environmentListeners.removeAll()
+
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+    }
+
+    @discardableResult
+    private func listen(
+        for selector: AudioObjectPropertySelector,
+        handler: @escaping () -> Void
+    ) -> Bool {
+        var address = audioPropertyAddress(selector)
+        let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
+        let status = AudioObjectAddPropertyListenerBlock(
+            systemAudioObject,
+            &address,
+            DispatchQueue.main,
+            block
+        )
+        guard status == noErr else {
+            Log.error("environment: could not listen for \(selector) status=\(status)")
+            return false
+        }
+        environmentListeners.append(
+            EnvironmentListener(objectID: systemAudioObject, address: address, block: block)
+        )
+        return true
+    }
+
+    private func handleServiceRestarted(attempt: Int = 0) {
+        // The reset invalidated every listener, so rebuild them before
+        // reporting. While `coreaudiod` is still down registration fails; keep
+        // retrying briefly, because without the listeners nothing would notice
+        // the output coming back.
+        let restored = startMonitoringEnvironment()
+        guard restored else {
+            guard attempt < Self.serviceRestartRegistrationAttempts else {
+                Log.error("environment: listeners unavailable after \(attempt) retries")
+                report(.systemAudioRestarted)
+                return
+            }
+            if attempt == 0 {
+                Log.info("environment: re-registering listeners after service restart")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceRestartSettleDelay) {
+                self.handleServiceRestarted(attempt: attempt + 1)
+            }
+            return
+        }
+        report(.systemAudioRestarted)
+    }
+
+    private func report(_ change: AudioEnvironmentChange) {
+        Log.notice("environment changed: \(change)")
+        onAudioEnvironmentChanged?(change)
     }
 
     // MARK: Internals

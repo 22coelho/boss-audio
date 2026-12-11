@@ -5,7 +5,9 @@ Recording permission gate; #4 added the first live Channel; #5 generalises it to
 one Channel per Audible App, with helper processes grouped under their App; #6
 adds per-app mute, live level meters and a Master that is separate from System
 Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery; #8
-persists each App's Volume and mute by bundle ID.
+persists each App's Volume and mute by bundle ID; #9 follows the Output Device,
+recovers from sleep/wake and `coreaudiod` restarts, and re-gates Permission
+before every rebuild.
 
 ## Build and run
 
@@ -45,10 +47,11 @@ Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
 ./app/build.sh test
 ```
 
-The tests exercise the `Mixer` facade against a fake `AudioBackend`, the pure
-`GainSmoother` ramp, and the bundle's `LSUIElement` / usage-description
-invariants. The Core Audio boundary is not mocked; it is covered by manual QA
-and by the #2 spike.
+The tests exercise the `Mixer` facade against a fake `AudioBackend`, including
+permission gates, device changes, wake, `coreaudiod` recovery and the
+auto-paused recovery states, the pure `GainSmoother` ramp, and the bundle's
+`LSUIElement` / usage-description invariants. The Core Audio boundary is not
+mocked; it is covered by manual QA and by the #2 spike.
 
 ## Reference implementation
 
@@ -60,13 +63,13 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 ## Where things live
 
 - `Mixer.swift` — UI facade, permission states, Channel lifecycle, Volume, mute,
-  Master, meters, the Pause Control and the persisted App Settings.
+  Master, meters, the Pause Control, Recovery and the persisted App Settings.
 - `AudioApp.swift` — `AudibleApp` identity and pure helper grouping.
 - `AudioDiscovery.swift` — HAL process list, discovery and diagnostics.
 - `AudioChannel.swift` — one live tap, private aggregate, real-time IOProc and
   peak meter.
-- `CoreAudioBackend.swift` — permission probe, discovery polling and channel
-  creation.
+- `CoreAudioBackend.swift` — permission probe, discovery polling, channel
+  creation and audio-environment listeners.
 - `PermissionProbe.swift` — the non-muting probe tap.
 - `CoreAudioSupport.swift` — HAL property readers and private aggregate helpers.
 - `MixerPanel.swift` — the menu-bar panel.
@@ -86,8 +89,12 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   the panel explains what may have happened and offers a link to
   System Settings › Privacy & Security › Screen & System Audio Recording, plus
   **Try Again**.
-- **Check Again** re-runs the probe, which is also how revoked permission is
-  detected in this ticket. The UI never retries in a loop.
+- **Check Again** re-runs the probe. The same gate runs automatically after an
+  environment change (see “Output device, sleep and recovery”), which is how a
+  revoked grant is detected: permission is evaluated when a Tap is created, so
+  an existing Tap keeps working until the next rebuild. The UI never retries in a
+  loop on its own; only an unresolved Recovery retries when the environment
+  changes again.
 - Every launch starts unverified and asks for a fresh audio check. That is
   deliberate until permission persistence is added; the app never treats an old
   grant as current proof.
@@ -178,6 +185,42 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   Private taps are not listed to other processes, so the proof is observed audio,
   not a HAL object count.
 
+## Output device, sleep and recovery
+
+- Channels are built against the current Output Device, so a change invalidates
+  every one of them. The backend watches
+  `kAudioHardwarePropertyDefaultOutputDevice`, `kAudioHardwarePropertyServiceRestarted`
+  and `NSWorkspace.didWakeNotification`. A `coreaudiod` restart also drops those
+  listeners, so the backend re-registers them after a short delay, retrying
+  briefly while the service comes back, and only then reports the restart.
+- A **Recovery** is the same teardown-then-gate path for every trigger. It first
+  closes every Channel, so every App plays directly and no muting Tap outlives
+  its device. It then runs the non-muting Permission Probe against the current
+  Output Device. On `audioObserved`, discovery restarts and each returning App is
+  rebuilt at its persisted Volume and mute and the current Master (ADR-0007).
+- A failed Recovery leaves the Mixer **paused with an explanation**, never
+  silent: no Channel or probe is alive, the panel says every App is playing
+  directly, and it offers **Try Again** (plus System Settings when access could
+  not be confirmed). The menu-bar icon shows the paused symbol.
+- A change while no Channel is alive defers the gate until the next Audible App.
+  Nothing is muted at that moment, and a probe would have no audio to hear, so a
+  silent headphone switch or a wake with nothing playing stays confirmed instead
+  of faking a permission failure. The gate runs as soon as an App starts
+  producing output.
+- Unplugging the active output and plugging it back in needs no relaunch: while
+  a Recovery is unresolved, the next environment change retries the gate. A
+  first-run or person-driven check is never retried behind the person's back,
+  because a retry can raise the system prompt.
+- If the gate hears audio but not one Channel can open while Apps are Audible,
+  the Mixer enters Recovery too. "Confirmed but empty" is not a state it shows.
+- The Pause Control still wins: while paused, environment changes do nothing.
+  Resume runs the normal gate on the current device.
+- **Revocation** is detected at the next rebuild, not continuously. The #2 spike
+  measured that a TCC reset leaves existing taps delivering audio; permission is
+  evaluated when a Tap is created, and a new Tap after revocation yields silence
+  with `noErr`. Re-gating before every rebuild is what turns that silence into a
+  paused, explained state.
+
 ## Debugging the audio path
 
 Debug builds log lifecycle and levels to the unified log. Start a stream before
@@ -207,9 +250,9 @@ grouped Audible Apps the mixer would show.
 
 Play audio in another app and look for `permission probe`, `audible apps:`,
 `channel row opened:`, `channel row rebuilt:`, `channel started:`, `mixer paused`,
-`mixer resumed` and the once-per-second `level` lines. `out` should track
-`in * gain`, and `gain` is the effective target (Channel Volume × Master, zero
-when either mute is on). Logging
+`mixer resumed`, `environment changed`, `mixer paused for recovery` and the
+once-per-second `level` lines. `out` should track `in * gain`, and `gain` is the
+effective target (Channel Volume × Master, zero when either mute is on). Logging
 is compiled out of Release, and the IOProc only updates atomics; all formatting
 happens on the main thread.
 
@@ -277,3 +320,24 @@ happens on the main thread.
       app's output was audible after the kill (ADR-0005).
 - [ ] Revoke access in System Settings, press **Check Again**, play audio: the
       panel returns to recovery instead of confirming.
+- [ ] While rows are visible and apps are playing, switch the Output Device to
+      headphones: the rows disappear for the gate, then return with the same
+      Volume, mute and Master. No app is left silent.
+- [ ] Switch the Output Device while nothing is playing: the panel does not
+      claim access was lost. Play audio in an app: the row appears and the gate
+      runs at that point, not before.
+- [ ] While rows are visible, unplug the active output: no app is left silent.
+      Plug it back in (or choose another output): rows return automatically at
+      their saved levels, without pressing **Try Again**.
+- [ ] Play audio, then sleep and wake the Mac: the menu-bar icon returns to
+      active and the rows come back at their saved levels without a relaunch.
+- [ ] With rows visible, restart the audio service:
+      `sudo launchctl kickstart -k system/com.apple.audio.coreaudiod`. Discovery
+      and the rows recover automatically after the service returns.
+- [ ] Revoke System Audio Recording access in System Settings, then switch the
+      Output Device (or let the Mac wake). The panel shows **Mixer paused** with
+      an explanation, every app keeps playing directly, and **Try Again** /
+      **Open System Settings** work. No app is left silent.
+- [ ] Revoke access and press **Check Again** without any app playing: the panel
+      falls back to the ordinary recovery screen with the System Settings link,
+      not a confirmed mixer.

@@ -29,6 +29,7 @@ final class FakeChannelHandle: ChannelHandle {
 final class FakeAudioBackend: AudioBackend {
     var onPermissionProbeOutcome: ((PermissionProbeOutcome) -> Void)?
     var onAudibleAppsChanged: (([AudibleApp]) -> Void)?
+    var onAudioEnvironmentChanged: ((AudioEnvironmentChange) -> Void)?
 
     private(set) var startCount = 0
     private(set) var stopCount = 0
@@ -77,6 +78,10 @@ final class FakeAudioBackend: AudioBackend {
 
     func emit(apps: [AudibleApp]) {
         onAudibleAppsChanged?(apps)
+    }
+
+    func emit(environment change: AudioEnvironmentChange) {
+        onAudioEnvironmentChanged?(change)
     }
 }
 
@@ -1174,6 +1179,424 @@ final class MixerTests: XCTestCase {
 
         XCTAssertEqual(store.settings(forBundleID: "com.example.loud")?.volume, 1)
         XCTAssertEqual(store.settings(forBundleID: "com.example.negative")?.volume, 0)
+    }
+
+    // MARK: Device changes and recovery
+
+    // The default output changed, so every Channel is bound to the old device.
+    // They are released at once, handing every App back to direct playback
+    // before the permission gate runs again on the new device.
+    func testOutputDeviceChangeReleasesChannelsAndReGates() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        guard let oldHandle = backend.handlesByPID[music.id] else {
+            return XCTFail("expected a channel for Music")
+        }
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertTrue(oldHandle.isClosed)
+        XCTAssertEqual(backend.discoveryStopCount, 1)
+        XCTAssertEqual(backend.startCount, 2)
+        XCTAssertNil(mixer.recovery)
+    }
+
+    // Once the probe hears audio on the new output, each Channel is rebuilt at
+    // the saved Volume and mute and the current Master, not reset to defaults.
+    func testRecoveryRebuildsChannelsAtSavedLevels() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music", processObjectIDs: [11])
+        backend.emit(apps: [music])
+        mixer.setVolume(0.4, for: music.id)
+        mixer.setMasterVolume(0.5)
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.audioObserved)
+
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(backend.discoveryStartCount, 2)
+        XCTAssertNil(mixer.recovery)
+
+        // The App keeps its bundle identity but gets a fresh process and Audio
+        // Process objects after the switch.
+        backend.emit(
+            apps: [makeApp(404, name: "Music", bundleID: "com.example.music", processObjectIDs: [77])]
+        )
+
+        XCTAssertEqual(backend.openedGains.last, 0.2)
+        XCTAssertEqual(mixer.channelRows.first?.volume, 0.4)
+        XCTAssertEqual(mixer.channelRows.first?.isMuted, false)
+    }
+
+    // Sleep and wake invalidate the audio graph the same way a device switch
+    // does, so control comes back without the person relaunching.
+    func testWakeRegatesAndRebuildsAutomatically() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.3, for: music.id)
+
+        backend.emit(environment: .wokeFromSleep)
+
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(mixer.channelRows.first?.volume, 0.3)
+        XCTAssertEqual(backend.openedGains.last, 0.3)
+    }
+
+    // A `coreaudiod` restart destroys every HAL object and our listeners, so
+    // the same gate-and-rebuild path restores control automatically.
+    func testSystemAudioRestartRegatesAndRebuildsAutomatically() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.6, for: music.id)
+
+        backend.emit(environment: .systemAudioRestarted)
+
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(mixer.channelRows.first?.volume, 0.6)
+    }
+
+    // The Pause Control means no probe and no tap, so environment changes must
+    // not quietly restart the mixer behind the person's back.
+    func testEnvironmentChangeWhilePausedDoesNothing() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        mixer.pause()
+        let starts = backend.startCount
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertTrue(mixer.isPaused)
+        XCTAssertEqual(backend.startCount, starts)
+        XCTAssertEqual(mixer.permission, .confirmed)
+    }
+
+    // Before Permission is confirmed there is nothing to recover, and a probe
+    // must not appear without the person asking for one.
+    func testEnvironmentChangeBeforePermissionDoesNothing() {
+        let backend = FakeAudioBackend()
+        let mixer = makeMixer(backend)
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(mixer.permission, .needsPermission)
+        XCTAssertEqual(backend.startCount, 0)
+        XCTAssertEqual(backend.discoveryStartCount, 0)
+        XCTAssertFalse(mixer.isSuspended)
+    }
+
+    // The probe heard nothing after a rebind, which is what revoked access
+    // looks like from a new tap. The Mixer pauses itself, explains why, and
+    // leaves every App playing directly because no Channel survives.
+    func testUnconfirmedAccessDuringRecoveryPausesWithReason() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.noAudio)
+
+        XCTAssertEqual(mixer.recovery, .accessUnconfirmed)
+        XCTAssertEqual(mixer.permission, .notVerified)
+        XCTAssertFalse(mixer.isPaused)
+        XCTAssertTrue(mixer.isSuspended)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertEqual(backend.discoveryStartCount, 1)
+    }
+
+    // Unplugging the active output can leave no device to rebuild against. That
+    // is a paused, explained state too, never a mixer that looks alive but has
+    // no rows.
+    func testMissingOutputDeviceDuringRecoveryPausesWithReason() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.noOutputDevice)
+
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        XCTAssertEqual(mixer.permission, .noOutputDevice)
+        XCTAssertTrue(mixer.isSuspended)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+    }
+
+    // A probe that cannot even be created is a failure, not proof of access.
+    func testProbeFailureDuringRecoveryPausesWithReason() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.failed)
+
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        XCTAssertEqual(mixer.permission, .notVerified)
+        XCTAssertTrue(mixer.isSuspended)
+    }
+
+    // An output can come back. The Mixer keeps watching, so a later environment
+    // change retries the gate without the person relaunching.
+    func testRecoveryRetriesWhenAnOutputDeviceReturns() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+        mixer.setVolume(0.4, for: music.id)
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.noOutputDevice)
+        let starts = backend.startCount
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(backend.startCount, starts + 1)
+        XCTAssertEqual(mixer.permission, .checking)
+        // The reason survives for the duration of the retry so Stop Waiting can
+        // return to it; the panel shows the checking state in the meantime.
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        // The retry shows its progress; the pane is still suspended while the
+        // probe runs, so the paused icon does not flip back prematurely.
+        XCTAssertTrue(mixer.isSuspended)
+
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertNil(mixer.recovery)
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertFalse(mixer.isSuspended)
+        XCTAssertEqual(backend.openedGains.last, 0.4)
+    }
+
+    // A Recovery that could not rebuild leaves permission confirmed but no
+    // Channels. The next environment change must still retry: the Mixer must
+    // not wait for an Audible App that its own Recovery guard would ignore.
+    func testRecoveryRetriesEvenWhenPermissionIsStillConfirmed() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.channelOpeningSucceeds = false
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        XCTAssertEqual(mixer.permission, .confirmed)
+        let starts = backend.startCount
+
+        backend.channelOpeningSucceeds = true
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(backend.startCount, starts + 1)
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertNil(mixer.recovery)
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(mixer.channelRows.map(\.id), [music.id])
+    }
+
+    // With no Channel alive nothing is muted, and a probe would have no audio
+    // to hear. A silent headphone switch (or a wake with nothing playing) must
+    // not fake a permission failure: the gate waits for an Audible App.
+    func testSilentDeviceChangeWaitsForAudioBeforeGating() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        XCTAssertEqual(backend.startCount, 1)
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertNil(mixer.recovery)
+        XCTAssertFalse(mixer.isSuspended)
+        XCTAssertEqual(backend.startCount, 1)
+        XCTAssertEqual(backend.discoveryStopCount, 0)
+
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertEqual(backend.startCount, 2)
+        XCTAssertEqual(backend.discoveryStopCount, 1)
+
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(mixer.channelRows.map(\.id), [music.id])
+    }
+
+    // A deferred gate still has to end honestly: if the probe then hears
+    // nothing, the Mixer pauses with the explanation rather than opening a
+    // muting Tap.
+    func testDeferredGateFailureStillPausesWithReason() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        backend.emit(.noAudio)
+
+        XCTAssertEqual(mixer.recovery, .accessUnconfirmed)
+        XCTAssertTrue(mixer.isSuspended)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertEqual(backend.discoveryStartCount, 1)
+    }
+
+    // The automatic retry belongs to a Recovery, not to first-run onboarding. A
+    // failed onboarding check must not start probes behind the person's back.
+    func testOnboardingFailureDoesNotAutoRetryOnADeviceChange() {
+        let backend = FakeAudioBackend()
+        let mixer = makeMixer(backend)
+        mixer.verifyPermission()
+        backend.emit(.noAudio)
+        let starts = backend.startCount
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(backend.startCount, starts)
+        XCTAssertNil(mixer.recovery)
+        XCTAssertEqual(mixer.permission, .notVerified)
+    }
+
+    // Try Again is the person's way out of a Recovery: it runs a fresh probe and
+    // keeps the reason until the outcome, so Stop Waiting can return to the
+    // explanation. The panel shows the check first.
+    func testTryAgainFromRecoveryReGatesAndKeepsTheReasonUntilTheOutcome() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.noAudio)
+
+        mixer.verifyPermission()
+
+        XCTAssertEqual(mixer.recovery, .accessUnconfirmed)
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertEqual(backend.startCount, 3)
+    }
+
+    // Stop Waiting during a Recovery retry is not a silent downgrade: it returns
+    // to the explanation and the paused icon.
+    func testStopWaitingDuringARecoveryRetryReturnsToTheExplanation() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        backend.emit(apps: [makeApp(101, name: "Music", bundleID: "com.example.music")])
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.noAudio)
+
+        mixer.verifyPermission()
+        mixer.stopVerification()
+
+        XCTAssertEqual(mixer.recovery, .accessUnconfirmed)
+        XCTAssertEqual(mixer.permission, .notVerified)
+        XCTAssertTrue(mixer.isSuspended)
+    }
+
+    // A gate that hears audio but cannot open a single Channel must not look
+    // like a confirmed-but-empty mixer. It pauses with an explanation instead.
+    func testFailedRebuildPausesInsteadOfShowingAnEmptyMixer() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.channelOpeningSucceeds = false
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertFalse(mixer.isPaused)
+        XCTAssertTrue(mixer.isSuspended)
+        XCTAssertEqual(backend.discoveryStopCount, 2)
+    }
+
+    // The same no-silent-failure rule applies when the person presses Check
+    // Again: a confirmed gate that cannot rebuild must not look like an empty
+    // mixer.
+    func testFailedRebuildAfterCheckAgainPausesInsteadOfShowingAnEmptyMixer() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        backend.emit(apps: [music])
+
+        mixer.verifyPermission()
+        backend.channelOpeningSucceeds = false
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        XCTAssertEqual(mixer.recovery, .audioUnavailable)
+        XCTAssertTrue(mixer.channelRows.isEmpty)
+        XCTAssertTrue(mixer.isSuspended)
+    }
+
+    // Once a Recovery has rebuilt its Channels, a later App that fails to open
+    // is ordinary churn and must not be reported as a failed rebuild.
+    func testLaterChannelFailureAfterASuccessfulRecoveryIsNotAReportedRecovery() {
+        let backend = FakeAudioBackend()
+        let mixer = confirmedMixer(backend)
+        let music = makeApp(101, name: "Music", bundleID: "com.example.music")
+        let video = makeApp(202, name: "Video", bundleID: "com.example.video")
+        backend.emit(apps: [music])
+
+        backend.emit(environment: .outputDeviceChanged)
+        backend.emit(.audioObserved)
+        backend.emit(apps: [music])
+
+        backend.channelOpeningSucceeds = false
+        backend.emit(apps: [music, video])
+
+        XCTAssertNil(mixer.recovery)
+        XCTAssertEqual(mixer.permission, .confirmed)
+        XCTAssertEqual(mixer.channelRows.map(\.id), [music.id])
+    }
+
+    // A device change while the person's probe is still waiting restarts the
+    // probe against the new output instead of leaving it on the old one.
+    func testDeviceChangeDuringAnOnboardingProbeRestartsTheProbe() {
+        let backend = FakeAudioBackend()
+        let mixer = makeMixer(backend)
+        mixer.verifyPermission()
+
+        backend.emit(environment: .outputDeviceChanged)
+
+        XCTAssertEqual(mixer.permission, .checking)
+        XCTAssertEqual(backend.startCount, 2)
+        XCTAssertNil(mixer.recovery)
+
+        // The restarted probe is still the person's onboarding check, so its
+        // failure must not claim the Mixer paused itself.
+        backend.emit(.noAudio)
+        XCTAssertNil(mixer.recovery)
+        XCTAssertEqual(mixer.permission, .notVerified)
     }
 
     /// Every test gets its own Pause state, so a machine where the real app was

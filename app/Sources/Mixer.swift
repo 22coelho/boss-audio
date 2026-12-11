@@ -107,6 +107,19 @@ final class UserDefaultsMixerStateStore: MixerStateStore {
     }
 }
 
+/// Why an automatic Recovery left the Mixer without control.
+///
+/// While a `RecoveryReason` is set no Channel exists, so every App plays
+/// directly and nothing is left silent. The panel explains what happened and
+/// offers a way back (ADR-0007).
+enum RecoveryReason: Equatable, Sendable {
+    /// The Permission Probe ran after a rebind but heard nothing, which is what
+    /// a revoked grant looks like from a new Tap.
+    case accessUnconfirmed
+    /// There was no usable output device, or no Channel could be rebuilt.
+    case audioUnavailable
+}
+
 /// The only interface the UI depends on.
 ///
 /// One Channel per Audible App, and every Channel is independent (ADR-0002):
@@ -129,11 +142,36 @@ final class Mixer {
     /// mute.
     private(set) var isPaused: Bool
 
+    /// Set when an automatic Recovery could not rebuild the mix. The Mixer has
+    /// paused itself: no Channel or probe is alive, and the panel explains why.
+    /// It survives a retry so Stop Waiting can return to the explanation; an
+    /// outcome clears or replaces it.
+    private(set) var recovery: RecoveryReason?
+
+    /// True while Boss Audio is not controlling audio, whether the person
+    /// pressed Pause or a Recovery paused or is re-gating the mixer. The menu
+    /// bar and panel use it to show a distinct icon.
+    var isSuspended: Bool { isPaused || recovery != nil || gateWasAutomatic }
+
     private let backend: AudioBackend
     private let stateStore: MixerStateStore
     private var channels: [pid_t: LiveChannel] = [:]
     private var meterTimer: Timer?
     private var terminationObserver: NSObjectProtocol?
+
+    /// Why the Permission Probe is running, so an outcome can tell an automatic
+    /// Recovery apart from a person-driven check.
+    private var gateWasAutomatic = false
+    /// Whether this gate leads to a rebuild of an existing mix. The first
+    /// non-empty discovery report after it must then prove it opened at least
+    /// one Channel.
+    private var gateIsRebuild = false
+    /// Set when the first Audible App after a silent environment change must
+    /// run the gate, because there was no Channel to prove it against yet.
+    private var pendingGate = false
+    /// Set when a gate confirms and the first rebuild must prove it could open
+    /// at least one Channel. Cleared by that first non-empty report.
+    private var awaitingRebuildCheck = false
 
     private struct LiveChannel {
         var app: AudibleApp
@@ -151,6 +189,9 @@ final class Mixer {
         }
         backend.onAudibleAppsChanged = { [weak self] apps in
             self?.handleAudibleApps(apps)
+        }
+        backend.onAudioEnvironmentChanged = { [weak self] change in
+            self?.handleEnvironmentChange(change)
         }
 
         // Quit must restore direct output even when it does not come from the
@@ -177,12 +218,37 @@ final class Mixer {
         // Paused means no Tap at all, probe included. Resume leaves the Paused
         // state first, so its permission check still runs.
         guard permission != .checking, !isPaused else { return }
-        // Checking again must not keep a muting tap alive: the probe needs to
-        // hear the app directly, and a revoked grant must not stay in control.
-        if permission == .confirmed {
+        // A person-driven check is also the way out of a Recovery: the panel
+        // shows the checking state, and the reason survives until the outcome.
+        beginGate(automatic: false)
+    }
+
+    /// Releases every Channel and starts the Permission Probe.
+    ///
+    /// Checking again must not keep a muting Tap alive: the probe needs to hear
+    /// the App directly, and a revoked grant must not stay in control. A
+    /// Recovery uses the same gate, because the spike showed that a new Tap
+    /// after revocation silently delivers silence.
+    private func beginGate(automatic: Bool) {
+        // Any gate that replaces a mix must prove it can rebuild. A first-run
+        // check has nothing to rebuild, so it skips the post-confirm check.
+        gateIsRebuild = permission == .confirmed
+            || permission == .checking
+            || recovery != nil
+            || !channels.isEmpty
+        // A probe must never run alongside a live muting Tap. A fresh gate from
+        // an unengaged state has nothing to release, so it does not churn
+        // discovery counters.
+        if permission == .confirmed || !channels.isEmpty || !channelRows.isEmpty {
             releaseChannels()
         }
-        Log.info("permission: checking")
+        gateWasAutomatic = automatic
+        awaitingRebuildCheck = false
+        pendingGate = false
+        // A Recovery stays set while the gate runs, so the panel can show
+        // progress first and Stop Waiting can return to its explanation. The
+        // outcome clears or replaces it.
+        Log.info("permission: checking (\(automatic ? "recovery" : "person"))")
         permission = .checking
         backend.startPermissionProbe()
     }
@@ -192,6 +258,8 @@ final class Mixer {
         guard permission == .checking else { return }
         backend.stopPermissionProbe()
         releaseChannels()
+        gateWasAutomatic = false
+        gateIsRebuild = false
         permission = .notVerified
     }
 
@@ -235,7 +303,7 @@ final class Mixer {
     /// Paused state is persisted before anything is torn down, so a crash
     /// mid-Pause still starts paused next time.
     func pause() {
-        guard !isPaused, permission == .confirmed else { return }
+        guard !isPaused, permission == .confirmed, recovery == nil else { return }
 
         isPaused = true
         stateStore.isPaused = true
@@ -284,29 +352,115 @@ final class Mixer {
     private func handle(_ outcome: PermissionProbeOutcome) {
         guard permission == .checking else { return }
 
+        let automatic = gateWasAutomatic
+        let rebuilding = gateIsRebuild
+        gateWasAutomatic = false
+        gateIsRebuild = false
         backend.stopPermissionProbe()
 
         switch outcome {
         case .audioObserved:
             Log.notice("permission: confirmed")
+            recovery = nil
             permission = .confirmed
             // A paused Mixer still has no Channels; Resume starts discovery.
+            // Any gate that replaces a mix must prove it rebuilt: the first
+            // report after this gate checks that at least one Channel opened.
+            awaitingRebuildCheck = rebuilding
             if !isPaused {
                 backend.startDiscovery()
             }
-        case .noAudio, .failed:
-            Log.notice("permission: not verified (\(outcome))")
-            permission = .notVerified
+        case .noAudio:
+            Log.notice("permission: not verified (noAudio)")
+            applyFailure(.accessUnconfirmed, permission: .notVerified, automatic: automatic)
+        case .failed:
+            Log.notice("permission: not verified (failed)")
+            applyFailure(.audioUnavailable, permission: .notVerified, automatic: automatic)
         case .noOutputDevice:
             Log.notice("permission: no output device")
-            permission = .noOutputDevice
+            applyFailure(.audioUnavailable, permission: .noOutputDevice, automatic: automatic)
         }
     }
 
+    /// Ends a failed gate. An automatic one pauses the Mixer with an
+    /// explanation; a person-driven one falls back to the ordinary recovery
+    /// screen, which already explains that nothing was changed.
+    private func applyFailure(
+        _ reason: RecoveryReason,
+        permission state: PermissionState,
+        automatic: Bool
+    ) {
+        if automatic {
+            enterRecovery(reason, permission: state)
+        } else {
+            recovery = nil
+            permission = state
+        }
+    }
+
+    /// The one path into the Recovery state. It guarantees no Tap, Aggregate
+    /// Device or IOProc survives, so a failed Recovery cannot leave an App
+    /// silent, and records why the Mixer is not in control. It does not touch
+    /// the persisted Pause Control: Recovery is a runtime state, not the
+    /// person's choice.
+    private func enterRecovery(_ reason: RecoveryReason, permission state: PermissionState) {
+        releaseChannels()
+        backend.stopPermissionProbe()
+        recovery = reason
+        permission = state
+        Log.notice("mixer paused for recovery: \(reason)")
+    }
+
+    /// A device switch, a wake or a `coreaudiod` restart invalidated every
+    /// Channel. Hand every App back to direct playback, then prove Permission
+    /// on the new audio graph before rebuilding any muting Tap.
+    private func handleEnvironmentChange(_ change: AudioEnvironmentChange) {
+        guard !isPaused else { return }
+
+        // Engaged means the Mixer owns Channels, is already checking, or is
+        // paused in Recovery and waiting for the output to come back. First-run
+        // onboarding stays person-driven.
+        let engaged = permission == .confirmed || permission == .checking || recovery != nil
+        guard engaged else { return }
+
+        Log.notice("environment changed: \(change)")
+
+        // With no live Channel nothing is muted, and a probe would have no audio
+        // to hear: a silent headphone switch or wake would fake a permission
+        // failure. Keep the confirmation and gate when the next Audible App
+        // gives the probe something to verify. A Recovery retries immediately,
+        // because its Channels are already gone and the change may be the
+        // output returning.
+        if permission == .confirmed, recovery == nil, channels.isEmpty {
+            pendingGate = true
+            return
+        }
+
+        // A change during an automatic gate stays automatic. A change during
+        // the person's first-run or Check Again probe stays person-driven, so a
+        // later failure shows the ordinary screen rather than claiming the
+        // Mixer paused itself.
+        let automatic: Bool
+        if permission == .checking {
+            automatic = gateWasAutomatic
+        } else {
+            automatic = true
+        }
+        beginGate(automatic: automatic)
+    }
+
     private func handleAudibleApps(_ apps: [AudibleApp]) {
-        // A report that arrives after Pause must not recreate a Channel; no Tap
-        // may exist while the Pause Control is engaged.
-        guard permission == .confirmed, !isPaused else { return }
+        // A report that arrives after Pause or a Recovery must not recreate a
+        // Channel; no Tap may exist while the Mixer is not in control.
+        guard permission == .confirmed, !isPaused, recovery == nil else { return }
+
+        // A silent environment change deferred the gate until there is audio to
+        // verify. This is that moment: prove Permission before creating a
+        // muting Tap on the new device.
+        if pendingGate, !apps.isEmpty {
+            beginGate(automatic: true)
+            return
+        }
         reconcile(with: apps)
     }
 
@@ -360,6 +514,17 @@ final class Mixer {
         channelRows = rows
         if channels.isEmpty {
             stopMeterUpdates()
+        }
+
+        // A gate that replaced a mix promised the person their Channels back.
+        // If it confirmed but not one Channel could open while Apps are
+        // Audible, surface a paused state instead of a confirmed-but-empty
+        // mixer.
+        if awaitingRebuildCheck, !apps.isEmpty {
+            awaitingRebuildCheck = false
+            if channels.isEmpty {
+                enterRecovery(.audioUnavailable, permission: .confirmed)
+            }
         }
     }
 
