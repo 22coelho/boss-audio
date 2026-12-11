@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MixerPanel: View {
     let mixer: Mixer
+    let launchAtLogin: LaunchAtLogin
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -14,6 +15,11 @@ struct MixerPanel: View {
         }
         .padding(16)
         .frame(width: 340, alignment: .leading)
+        .background(WindowFocusConfigurator())
+        .onAppear {
+            launchAtLogin.refresh()
+            PanelFocus.activate()
+        }
     }
 
     private var header: some View {
@@ -32,6 +38,7 @@ struct MixerPanel: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
@@ -220,6 +227,7 @@ struct MixerPanel: View {
                         channelRow(row)
                     }
                 }
+                .focusSection()
             }
 
             masterControls
@@ -237,6 +245,7 @@ struct MixerPanel: View {
                 .buttonStyle(.bordered)
                 .accessibilityHint("Checks that System Audio Recording access still works")
             }
+            .focusSection()
         }
     }
 
@@ -250,12 +259,19 @@ struct MixerPanel: View {
                         .font(.callout.weight(.medium))
                         .foregroundStyle(row.isMuted ? .secondary : .primary)
                         .lineLimit(1)
+                        // One announcement carries the app, its Volume and its
+                        // mute state, so a muted row never reads as merely quiet.
+                        .accessibilityLabel(
+                            PanelPresentation.channelAccessibilityLabel(
+                                name: row.name,
+                                volume: row.volume,
+                                muted: row.isMuted
+                            )
+                        )
 
                     Spacer(minLength: 6)
 
-                    Text(volumeLabel(volume: row.volume, muted: row.isMuted))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(row.isMuted ? .orange : .secondary)
+                    volumeBadge(row)
 
                     muteButton(isMuted: row.isMuted, name: row.name) {
                         mixer.setMuted(!row.isMuted, for: row.id)
@@ -275,7 +291,12 @@ struct MixerPanel: View {
                 )
                 .controlSize(.small)
                 .accessibilityLabel("Volume for \(row.name)")
-                .accessibilityValue(accessibilityVolume(volume: row.volume, muted: row.isMuted))
+                .accessibilityValue(
+                    PanelPresentation.accessibilityValue(
+                        volume: row.volume,
+                        muted: row.isMuted
+                    )
+                )
                 .accessibilityHint("Adjusts only \(row.name)'s audio")
             }
         }
@@ -285,6 +306,22 @@ struct MixerPanel: View {
                 .fill(row.isMuted ? Color.orange.opacity(0.10) : Color.secondary.opacity(0.10))
         )
         .accessibilityElement(children: .contain)
+    }
+
+    /// The visible Volume reading. A muted row says “Muted” in words and in a
+    /// capsule as well as the orange tint, so the state survives greyscale,
+    /// colour blindness and a quick glance.
+    private func volumeBadge(_ row: ChannelRow) -> some View {
+        Text(PanelPresentation.volumeLabel(volume: row.volume, muted: row.isMuted))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(row.isMuted ? .orange : .secondary)
+            .padding(.horizontal, row.isMuted ? 6 : 0)
+            .padding(.vertical, row.isMuted ? 2 : 0)
+            .background(
+                Capsule()
+                    .fill(Color.orange.opacity(row.isMuted ? 0.18 : 0))
+            )
+            .accessibilityHidden(true)
     }
 
     /// A live meter of that Channel's output. Mute takes it to zero because the
@@ -311,16 +348,30 @@ struct MixerPanel: View {
                 Image(systemName: "speaker.wave.2.fill")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
 
                 Text("Master")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(mixer.masterMuted ? .secondary : .primary)
+                    .accessibilityLabel("Master")
+                    .accessibilityValue(
+                        PanelPresentation.accessibilityValue(
+                            volume: mixer.masterVolume,
+                            muted: mixer.masterMuted
+                        )
+                    )
 
                 Spacer(minLength: 6)
 
-                Text(volumeLabel(volume: mixer.masterVolume, muted: mixer.masterMuted))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(mixer.masterMuted ? .orange : .secondary)
+                Text(
+                    PanelPresentation.volumeLabel(
+                        volume: mixer.masterVolume,
+                        muted: mixer.masterMuted
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(mixer.masterMuted ? .orange : .secondary)
+                .accessibilityHidden(true)
 
                 muteButton(isMuted: mixer.masterMuted, name: "Master") {
                     mixer.setMasterMuted(!mixer.masterMuted)
@@ -337,7 +388,10 @@ struct MixerPanel: View {
             .controlSize(.small)
             .accessibilityLabel("Master volume")
             .accessibilityValue(
-                accessibilityVolume(volume: mixer.masterVolume, muted: mixer.masterMuted)
+                PanelPresentation.accessibilityValue(
+                    volume: mixer.masterVolume,
+                    muted: mixer.masterMuted
+                )
             )
             .accessibilityHint("Adjusts every app together, separately from macOS System Volume")
         }
@@ -347,6 +401,7 @@ struct MixerPanel: View {
                 .fill(Color.accentColor.opacity(0.08))
         )
         .accessibilityElement(children: .contain)
+        .focusSection()
     }
 
     private func muteButton(
@@ -366,16 +421,6 @@ struct MixerPanel: View {
         .buttonStyle(.plain)
         .foregroundStyle(isMuted ? Color.orange : Color.secondary)
         .accessibilityLabel(isMuted ? "Unmute \(name)" : "Mute \(name)")
-    }
-
-    private func volumeLabel(volume: Float, muted: Bool) -> String {
-        let percent = Int((volume * 100).rounded())
-        return muted ? "Muted · \(percent)%" : "\(percent)%"
-    }
-
-    private func accessibilityVolume(volume: Float, muted: Bool) -> String {
-        let percent = Int((volume * 100).rounded())
-        return muted ? "\(percent) percent, muted" : "\(percent) percent"
     }
 
     private func meterFraction(_ meterLevel: Float) -> CGFloat {
@@ -456,20 +501,104 @@ struct MixerPanel: View {
     }
 
     private var footer: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("Audio stays on this Mac.")
-                .font(.caption2)
+        VStack(alignment: .leading, spacing: 8) {
+            launchAtLoginControl
+
+            HStack(alignment: .center, spacing: 8) {
+                Text("Audio stays on this Mac.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button("Quit Boss Audio") {
+                    mixer.shutdown()
+                    NSApplication.shared.terminate(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.caption)
                 .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Button("Quit Boss Audio") {
-                mixer.shutdown()
-                NSApplication.shared.terminate(nil)
             }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        }
+        .focusSection()
+    }
+
+    private var launchAtLoginControl: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(
+                "Launch at Login",
+                isOn: Binding(
+                    get: { launchAtLogin.isOn },
+                    set: { launchAtLogin.setEnabled($0) }
+                )
+            )
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(launchAtLogin.isUnavailable)
+            .accessibilityHint("Starts Boss Audio when you log in")
+
+            if launchAtLogin.needsApproval {
+                HStack(spacing: 6) {
+                    Text("Approve Boss Audio in Login Items.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    Button("Open Login Items") {
+                        launchAtLogin.openSystemSettings()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    .accessibilityHint("Opens Login Items in System Settings")
+                }
+            } else if launchAtLogin.isUnavailable {
+                Text("Launch at Login isn't available for this copy of Boss Audio.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let error = launchAtLogin.lastError {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
+}
+
+/// A `MenuBarExtra` panel in an accessory app is not always the key window,
+/// which leaves its native controls unable to take keyboard focus. Activating
+/// the app and keying the panel on every open makes Tab, Space, Return and the
+/// arrow keys work without a second click.
+private enum PanelFocus {
+    static func activate() {
+        NSApp.activate()
+        DispatchQueue.main.async {
+            guard let window = NSApp.windows.first(where: {
+                $0.isVisible && $0.canBecomeKey
+            }) else { return }
+            acceptKeyFocus(window)
+            window.makeKey()
+        }
+    }
+
+    /// A `MenuBarExtra` panel defaults to taking key focus only when it needs
+    /// one, which can leave the previous app holding the keyboard.
+    static func acceptKeyFocus(_ window: NSWindow?) {
+        (window as? NSPanel)?.becomesKeyOnlyIfNeeded = false
+    }
+}
+
+/// The panel accepts key focus even though it has no text field. Without this,
+/// clicking the menu-bar item can leave focus with the previous app, so the
+/// first Tab does nothing.
+private struct WindowFocusConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            PanelFocus.acceptKeyFocus(view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

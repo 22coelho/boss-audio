@@ -27,8 +27,10 @@ SHARED_SOURCES = {
     "AudioApp.swift",
     "AudioBackend.swift",
     "GainSmoother.swift",
+    "LaunchAtLogin.swift",
     "Log.swift",
     "Mixer.swift",
+    "PanelPresentation.swift",
     "PermissionState.swift",
     "SystemSettings.swift",
 }

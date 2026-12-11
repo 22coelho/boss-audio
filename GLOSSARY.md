@@ -80,6 +80,10 @@ _Avoid_: Master, global volume
 The master switch that stops the mixer reading every tap, restoring each app's direct output. Whether it is engaged is remembered across launches; Resume rebuilds each channel at the Volume and mute it had.
 _Avoid_: Bypass, disable, off
 
+**Launch at Login**:
+The optional Login Item registration, backed by `SMAppService`, that starts Boss Audio when the person logs in. It defaults off and is changed only by the person.
+_Avoid_: Auto-start, startup app, login helper
+
 **Recovery**:
 The automatic teardown and rebuild that follows an output device change, a wake from sleep or a system audio service restart. Recovery hands every app back to direct playback, re-runs the Permission Probe, then rebuilds each Channel at its App Settings. When it cannot prove Permission or open a Channel it leaves the Mixer paused with an explanation.
 _Avoid_: Retry, restart, reconnect

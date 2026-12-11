@@ -7,7 +7,8 @@ adds per-app mute, live level meters and a Master that is separate from System
 Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery; #8
 persists each App's Volume and mute by bundle ID; #9 follows the Output Device,
 recovers from sleep/wake and `coreaudiod` restarts, and re-gates Permission
-before every rebuild.
+before every rebuild; #10 adds the menu-bar icon states, muted-row and VoiceOver
+polish, keyboard focus and the Launch at Login toggle.
 
 ## Build and run
 
@@ -34,9 +35,9 @@ and every file under `app/Tests` is in the test target. The project uses
 explicit file lists, so a new Swift file is invisible until it is added there;
 the check fails fast rather than letting the build drift. `app/check-project.py`
 also enforces that the sources shared by the app and test targets
-(`AudioApp`, `AudioBackend`, `GainSmoother`, `Log`, `Mixer`, `PermissionState`,
-`SystemSettings`) appear in both; put testable pure code in one of those files
-or add the new file to both targets.
+(`AudioApp`, `AudioBackend`, `GainSmoother`, `LaunchAtLogin`, `Log`, `Mixer`,
+`PanelPresentation`, `PermissionState`, `SystemSettings`) appear in both; put
+testable pure code in one of those files or add the new file to both targets.
 
 The app is ad-hoc signed with the stable bundle ID `com.coelho22.boss-audio`.
 Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
@@ -49,9 +50,11 @@ Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
 
 The tests exercise the `Mixer` facade against a fake `AudioBackend`, including
 permission gates, device changes, wake, `coreaudiod` recovery and the
-auto-paused recovery states, the pure `GainSmoother` ramp, and the bundle's
-`LSUIElement` / usage-description invariants. The Core Audio boundary is not
-mocked; it is covered by manual QA and by the #2 spike.
+auto-paused recovery states, the pure `GainSmoother` ramp, the launch-at-login
+default-off/registration model against a fake service, the menu-bar and
+VoiceOver presentation strings, and the bundle's `LSUIElement` /
+usage-description invariants. The Core Audio boundary is not mocked; it is
+covered by manual QA and by the #2 spike.
 
 ## Reference implementation
 
@@ -72,6 +75,10 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   creation and audio-environment listeners.
 - `PermissionProbe.swift` — the non-muting probe tap.
 - `CoreAudioSupport.swift` — HAL property readers and private aggregate helpers.
+- `LaunchAtLogin.swift` — `SMAppService` login-item status and the default-off
+  toggle model, behind a testable service seam.
+- `PanelPresentation.swift` — menu-bar symbol/label choice and the VoiceOver and
+  percentage strings shared by the app and panel.
 - `MixerPanel.swift` — the menu-bar panel.
 - `app/Tests` — `Mixer` against a fake backend, grouping and DSP.
 
@@ -221,6 +228,34 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   with `noErr`. Re-gating before every rebuild is what turns that silence into a
   paused, explained state.
 
+## Menu-bar icon, accessibility and Launch at Login
+
+- The menu-bar item is a template `waveform` symbol and stays present in every
+  state, including first run, Pause, Recovery and a silent mixer. While paused,
+  in Recovery or during an automatic re-gate it becomes `waveform.slash`, so the
+  difference is a shape rather than a tint. Its accessibility label is
+  “Boss Audio” or “Boss Audio, paused”.
+- A muted Channel Row is marked three ways: the slashed speaker button, the word
+  “Muted” inside the Volume capsule, and the tinted row. The word is the cue
+  that survives greyscale and colour blindness.
+- VoiceOver reads each row as “<App>, N percent, muted/unmuted”. The Volume
+  Slider is labelled “Volume for <App>”, reports the same Volume and mute state,
+  and stays adjustable. The decorative app icon, Level Meter and visual
+  percentage are hidden from VoiceOver so they do not repeat or interrupt it.
+  Master and its Slider follow the same pattern.
+- The panel takes keyboard focus when it opens: the app activates and the
+  panel’s window becomes key. Tab then moves through each row’s Slider and mute
+  button, Space toggles the focused control, and the arrow keys adjust a focused
+  Slider. `focusSection()` keeps each row, Master, the action buttons and the
+  footer as coherent focus groups.
+- **Launch at Login** is a switch backed by `SMAppService.mainApp` and defaults
+  off: the status is read at launch, but nothing is registered unless the person
+  turns it on. If macOS reports `requiresApproval`, the switch stays on and the
+  panel offers **Open Login Items**. A failed registration is shown in the panel
+  instead of silently flipping the switch back.
+- Registration survives relaunches because it lives in the system’s Login Items,
+  not in `UserDefaults`. Turning the switch off unregisters it.
+
 ## Debugging the audio path
 
 Debug builds log lifecycle and levels to the unified log. Start a stream before
@@ -260,6 +295,17 @@ happens on the main thread.
 
 - [ ] Launch: no Dock icon; menu-bar icon remains visible.
 - [ ] Click the icon: panel opens; click elsewhere: panel dismisses.
+- [ ] With nothing playing, the menu-bar icon is still visible and the panel
+      opens.
+- [ ] Press Pause: the menu-bar icon changes to the slashed waveform and the
+      panel still opens; Resume returns it to the plain waveform.
+- [ ] First run: Launch at Login is off and System Settings › General › Login
+      Items does not list Boss Audio.
+- [ ] Turn Launch at Login on: Boss Audio appears in Login Items and starts after
+      a log out and back in (or a relaunch). Turn it off: it is removed and no
+      longer starts.
+- [ ] If macOS requires approval, the panel says so and Open Login Items opens
+      the right pane; approving there is reflected when the panel reopens.
 - [ ] First run: explanation and the button are present; pressing it shows the
       macOS System Audio Recording prompt.
 - [ ] Grant, then play audio in another app: panel reaches “Permission
@@ -272,6 +318,11 @@ happens on the main thread.
 - [ ] Mute one playing app: only it goes silent, its row reads “Muted”, and the
       other rows keep playing. Unmute: it returns to its slider level.
 - [ ] Move a muted app's slider, then unmute: the new level takes effect.
+- [ ] VoiceOver pass: each row announces app name, Volume and mute state; its
+      slider is adjustable; Master and every mute button are reachable.
+- [ ] Keyboard pass: Tab reaches each row, Master, the buttons and the Launch at
+      Login toggle; the arrow keys adjust a focused slider; Space toggles mute;
+      no control requires a mouse.
 - [ ] Each playing row's meter moves with that app and falls to zero when the app
       goes silent; one row's meter never follows another app. Turning that row
       down or muting it does not stop its meter.

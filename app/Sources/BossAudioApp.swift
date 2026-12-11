@@ -5,6 +5,7 @@ import SwiftUI
 struct BossAudioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var mixer: Mixer
+    @State private var launchAtLogin: LaunchAtLogin
 
     init() {
         // Read-only discovery snapshot for debugging and retrospective checks.
@@ -16,6 +17,9 @@ struct BossAudioApp: App {
 
         let mixer = Mixer(backend: CoreAudioBackend())
         _mixer = State(initialValue: mixer)
+        // Reading `SMAppService.mainApp.status` never registers the app, so a
+        // fresh install still defaults to off.
+        _launchAtLogin = State(initialValue: LaunchAtLogin())
 
         // `--verify` runs the permission check without opening the panel, so a
         // headless launch can exercise the tap path.
@@ -28,10 +32,27 @@ struct BossAudioApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MixerPanel(mixer: mixer)
+            MixerPanel(mixer: mixer, launchAtLogin: launchAtLogin)
         } label: {
-            Image(systemName: mixer.isSuspended ? "waveform.slash" : "speaker.wave.2.fill")
-                .accessibilityLabel(mixer.isSuspended ? "Boss Audio, paused" : "Boss Audio")
+            // A template symbol keeps the item visible in either menu-bar
+            // appearance; the slashed waveform is the unmistakable paused
+            // state.
+            Image(
+                systemName: PanelPresentation.menuBarSymbolName(
+                    isSuspended: mixer.isSuspended
+                )
+            )
+            .symbolRenderingMode(.monochrome)
+            .help(
+                PanelPresentation.menuBarAccessibilityLabel(
+                    isSuspended: mixer.isSuspended
+                )
+            )
+            .accessibilityLabel(
+                PanelPresentation.menuBarAccessibilityLabel(
+                    isSuspended: mixer.isSuspended
+                )
+            )
         }
         .menuBarExtraStyle(.window)
     }
