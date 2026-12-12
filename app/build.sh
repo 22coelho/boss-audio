@@ -7,6 +7,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Build products are not user-facing copies of the app. Keep Spotlight from
+# indexing them, so searching for Boss Audio does not list every build.
+mkdir -p build
+touch build/.metadata_never_index
+
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
