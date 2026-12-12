@@ -38,6 +38,14 @@ _Avoid_: Virtual device, driver, loopback
 One app's Tap, private Aggregate Device and IOProc, together with its volume and mute setting.
 _Avoid_: Strip, track, fader
 
+**IOProc**:
+The Core Audio callback that reads a Channel's Tap and writes its gain-adjusted samples to the private Aggregate Device. It runs on an audio thread, so it may only copy samples, do arithmetic and update atomics.
+_Avoid_: Callback, render loop, audio thread
+
+**Real-time Path**:
+The code the IOProc runs on every buffer: gain ramp, full-scale clipping, channel-layout conversion and the input peak for the Level Meter. Kept pure and allocation-free, and checked statically (ADR-0008).
+_Avoid_: Hot path, DSP chain, audio loop
+
 **Channel Row**:
 The menu-bar panel's view of one Channel: app icon, name, Volume, mute state,
 Level Meter and controls.

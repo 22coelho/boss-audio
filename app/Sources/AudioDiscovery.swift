@@ -9,6 +9,13 @@ import Foundation
 /// running app — daemons and command-line tools — are skipped, as is Boss Audio
 /// itself so its own replay never feeds back into discovery.
 enum AudioDiscovery {
+    /// App icons are expensive to resolve (they come from LaunchServices).
+    /// Discovery runs twice a second, so resolving each bundle once keeps idle
+    /// work near zero. Main-thread only, like the rest of discovery; the number
+    /// of apps is small, so the cache is bounded only to survive pathological
+    /// churn.
+    private static var iconCache: [String: NSImage] = [:]
+
     static func audibleApps() -> [AudibleApp] {
         groupedAudibleApps(from: processSnapshots())
     }
@@ -82,9 +89,23 @@ enum AudioDiscovery {
                 return RunningAppInfo(
                     name: running.localizedName ?? bundle,
                     bundleID: bundle,
-                    icon: running.icon
+                    icon: icon(for: bundle, of: running)
                 )
             }
         )
+    }
+
+    /// Resolves an App's icon at most once per bundle. A running App always has
+    /// an icon; if one is missing, the miss is simply retried next poll.
+    private static func icon(for bundleID: String, of app: NSRunningApplication) -> NSImage? {
+        if let cached = iconCache[bundleID] {
+            return cached
+        }
+        guard let icon = app.icon else { return nil }
+        if iconCache.count >= 128 {
+            iconCache.removeAll(keepingCapacity: true)
+        }
+        iconCache[bundleID] = icon
+        return icon
     }
 }

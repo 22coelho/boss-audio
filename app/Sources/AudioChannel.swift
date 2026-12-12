@@ -286,12 +286,17 @@ private func audioChannelIOProc(
     let inputs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
     guard !inputs.isEmpty else { return noErr }
 
+    // Copy the smoother onto the stack so the callback never takes an
+    // exclusive-access check on the class property. The main thread never
+    // touches it; only this audio thread does.
+    var smoother = state.smoother
+    var inputPeak: Float = 0
+
     for (index, output) in outputs.enumerated() {
         guard let outData = output.mData else { continue }
         let outChannels = max(1, Int(output.mNumberChannels))
         let outFrames = Int(output.mDataByteSize) / (MemoryLayout<Float>.size * outChannels)
         guard outFrames > 0 else { continue }
-        let outPointer = outData.assumingMemoryBound(to: Float.self)
 
         let input = inputs[min(index, inputs.count - 1)]
         guard let inData = input.mData else { continue }
@@ -299,57 +304,20 @@ private func audioChannelIOProc(
         let inFrames = Int(input.mDataByteSize) / (MemoryLayout<Float>.size * inChannels)
         let usable = min(outFrames, inFrames)
         guard usable > 0 else { continue }
-        let inPointer = inData.assumingMemoryBound(to: Float.self)
 
-        if inChannels == outChannels {
-            for frame in 0..<usable {
-                let gain = state.smoother.advance(toward: target)
-                let source = frame * inChannels
-                let destination = frame * outChannels
-                for channel in 0..<inChannels {
-                    outPointer[destination + channel] = clip(inPointer[source + channel] * gain)
-                }
-            }
-        } else if inChannels == 1 {
-            for frame in 0..<usable {
-                let gain = state.smoother.advance(toward: target)
-                let value = clip(inPointer[frame] * gain)
-                for channel in 0..<outChannels {
-                    outPointer[frame * outChannels + channel] = value
-                }
-            }
-        } else if outChannels == 1 {
-            for frame in 0..<usable {
-                let gain = state.smoother.advance(toward: target)
-                var sum: Float = 0
-                for channel in 0..<inChannels {
-                    sum += inPointer[frame * inChannels + channel]
-                }
-                outPointer[frame] = clip(sum / Float(inChannels) * gain)
-            }
-        } else {
-            let channels = min(inChannels, outChannels)
-            for frame in 0..<usable {
-                let gain = state.smoother.advance(toward: target)
-                for channel in 0..<channels {
-                    outPointer[frame * outChannels + channel] = clip(
-                        inPointer[frame * inChannels + channel] * gain
-                    )
-                }
-            }
-        }
+        let peak = RealtimeDSP.render(
+            input: inData.assumingMemoryBound(to: Float.self),
+            inputChannels: inChannels,
+            output: outData.assumingMemoryBound(to: Float.self),
+            outputChannels: outChannels,
+            frameCount: usable,
+            smoother: &smoother,
+            target: target
+        )
+        inputPeak = max(inputPeak, peak)
     }
+    state.smoother = smoother
 
-    var inputPeak: Float = 0
-    for input in inputs {
-        guard let data = input.mData else { continue }
-        let count = Int(input.mDataByteSize) / MemoryLayout<Float>.size
-        guard count > 0 else { continue }
-        let values = data.assumingMemoryBound(to: Float.self)
-        for index in 0..<count {
-            inputPeak = max(inputPeak, abs(values[index]))
-        }
-    }
     // The row meter follows the App's own output, before Volume, mute or
     // Master, so turning a Channel down never hides that it is playing.
     state.noteMeter(inputPeak)
@@ -370,8 +338,4 @@ private func audioChannelIOProc(
     #endif
 
     return noErr
-}
-
-private func clip(_ value: Float) -> Float {
-    min(1, max(-1, value))
 }

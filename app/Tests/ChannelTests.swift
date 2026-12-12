@@ -223,6 +223,44 @@ final class AudioAppGroupingTests: XCTestCase {
         XCTAssertEqual(apps.map(\.name), ["Loud"])
     }
 
+    // Discovery polls twice a second. Resolving `NSRunningApplication` and its
+    // icon is the expensive part, so only Audible groups may ask for it.
+    func testInaudibleProcessesDoNotResolveARunningApp() {
+        var resolved: [pid_t] = []
+        let processes = [
+            AudioProcessSnapshot(
+                objectID: 10,
+                pid: 100,
+                bundleID: "com.example.quiet",
+                isAudible: false
+            ),
+            AudioProcessSnapshot(
+                objectID: 11,
+                pid: 200,
+                bundleID: "com.example.loud",
+                isAudible: true
+            )
+        ]
+
+        let apps = AudioAppGrouping.group(
+            processes: processes,
+            ownPID: ownPID,
+            ownBundleID: ownBundle,
+            responsiblePID: { $0 },
+            runningApp: { pid in
+                resolved.append(pid)
+                return RunningAppInfo(
+                    name: "App \(pid)",
+                    bundleID: "com.example.app\(pid)",
+                    icon: nil
+                )
+            }
+        )
+
+        XCTAssertEqual(apps.map(\.id), [200])
+        XCTAssertEqual(resolved, [200])
+    }
+
     // Boss Audio excludes both its own PID and its bundle, so its replay never
     // feeds back into discovery.
     func testOwnAppIsIgnored() {

@@ -8,7 +8,8 @@ Volume; #7 adds the Pause Control, safe quit and crash/force-kill recovery; #8
 persists each App's Volume and mute by bundle ID; #9 follows the Output Device,
 recovers from sleep/wake and `coreaudiod` restarts, and re-gates Permission
 before every rebuild; #10 adds the menu-bar icon states, muted-row and VoiceOver
-polish, keyboard focus and the Launch at Login toggle.
+polish, keyboard focus and the Launch at Login toggle; #11 makes the real-time
+path pure and statically checked, and adds the Release build for daily use.
 
 ## Build and run
 
@@ -17,9 +18,18 @@ polish, keyboard focus and the Launch at Login toggle.
 open build/DerivedData/Build/Products/Debug/BossAudio.app
 ```
 
+For daily use, build the optimized configuration and copy it to `/Applications`
+so the Login Item can register it:
+
+```sh
+./app/build.sh release
+cp -R build/DerivedData-Release/Build/Products/Release/BossAudio.app /Applications/
+open /Applications/BossAudio.app
+```
+
 The wrapper uses Xcode 27.2 when it is installed, even if `xcode-select` still
 points at Command Line Tools. Build products live under `build/`, which is
-ignored by git.
+ignored by git. The app is versioned as 1.0.
 
 The repo ships its pre-commit hook in `.githooks`. Enable it once per clone:
 
@@ -36,8 +46,15 @@ explicit file lists, so a new Swift file is invisible until it is added there;
 the check fails fast rather than letting the build drift. `app/check-project.py`
 also enforces that the sources shared by the app and test targets
 (`AudioApp`, `AudioBackend`, `GainSmoother`, `LaunchAtLogin`, `Log`, `Mixer`,
-`PanelPresentation`, `PermissionState`, `SystemSettings`) appear in both; put
-testable pure code in one of those files or add the new file to both targets.
+`PanelPresentation`, `PermissionState`, `RealtimeDSP`, `SystemSettings`) appear
+in both; put testable pure code in one of those files or add the new file to both
+targets.
+
+`app/check-realtime.py` fails the build if the IOProc or the sample loop grows a
+construct that is not safe on an audio thread: logging, string formatting,
+collections, allocation, locks, assertions or dispatch. It parses the named
+function bodies, so the guard can be satisfied only by keeping the real-time path
+to pointers and arithmetic (ADR-0008).
 
 The app is ad-hoc signed with the stable bundle ID `com.coelho22.boss-audio`.
 Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
@@ -53,8 +70,11 @@ permission gates, device changes, wake, `coreaudiod` recovery and the
 auto-paused recovery states, the pure `GainSmoother` ramp, the launch-at-login
 default-off/registration model against a fake service, the menu-bar and
 VoiceOver presentation strings, and the bundle's `LSUIElement` /
-usage-description invariants. The Core Audio boundary is not mocked; it is
-covered by manual QA and by the #2 spike.
+usage-description invariants. `RealtimePathTests` drives the same sample path the
+IOProc runs with fixed buffers: unity passthrough, full-scale clipping, mute and
+the pre-gain meter, a continuous gain ramp across buffers, mono fan-out,
+multi-channel downmix and independent Channels. The Core Audio boundary is not
+mocked; it is covered by manual QA and by the #2 spike.
 
 ## Reference implementation
 
@@ -71,6 +91,8 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 - `AudioDiscovery.swift` — HAL process list, discovery and diagnostics.
 - `AudioChannel.swift` — one live tap, private aggregate, real-time IOProc and
   peak meter.
+- `RealtimeDSP.swift` — the pure, allocation-free sample loop the IOProc calls,
+  with gain ramp, clipping and channel-layout conversion.
 - `CoreAudioBackend.swift` — permission probe, discovery polling, channel
   creation and audio-environment listeners.
 - `PermissionProbe.swift` — the non-muting probe tap.
@@ -118,6 +140,9 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   Discovery groups all of an App's Audio Processes under its responsible PID
   using `responsibility_get_pid_responsible_for_pid`, a private libsystem symbol
   resolved at run time, so Chrome, Slack and WebKit helpers share one row.
+  When no App is Audible the poll halves to 1 s and app icons are resolved once
+  per bundle, so an idle mixer does almost no work; a newly playing App can wait
+  one interval before its row appears.
 - If that symbol is unavailable, discovery falls back to one row per process:
   each process is resolved as its own responsible PID, and rows still appear for
   processes that are themselves running Apps. Daemons and command-line tools
@@ -261,6 +286,28 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
   registration. Verify the real path with the app installed and launched from
   `/Applications`.
 
+## Performance and ship readiness
+
+Measured on 2026-12-11 on Apple Silicon, macOS 27.2.1, output at 48 kHz with
+512-frame buffers:
+
+- The IOProc runs at about 94 callbacks per second per Channel. A live Channel
+  logged `in=0.200 out=0.100 gain=0.50`, and mute logged `in=0.200 out=0.000`,
+  so gain and clipping behave as the unit suite says.
+- Release with nothing playing uses 0.2–0.3% CPU and about 18 MB. With Channels
+  open the debug level lines showed 93–99 callbacks per second, and the UI meter
+  updated 30 times a second without disturbing that cadence.
+- There is no per-sample allocation, logging, formatting, lock or Objective-C
+  message on the audio path. `app/check-realtime.py` enforces that statically and
+  `RealtimePathTests` covers its arithmetic; ADR-0008 records the contract.
+- The unit suite is 122 tests. `./app/build.sh test` runs it, and the pre-commit
+  hook runs the same command.
+
+The remaining ship checks are the parts that need a person and real hardware:
+VoiceOver and keyboard passes, Login Item approval, sleep/wake, output-device
+switching, `coreaudiod` restart, permission revocation, and a multi-hour
+daily-use soak. They are tracked on ticket #11.
+
 ## Debugging the audio path
 
 Debug builds log lifecycle and levels to the unified log. Start a stream before
@@ -297,6 +344,17 @@ is compiled out of Release, and the IOProc only updates atomics; all formatting
 happens on the main thread.
 
 ## Manual QA checklist
+
+Ship-readiness:
+
+- [ ] `./app/build.sh release` succeeds; copy the app to `/Applications` and use
+      that copy for the rest of this checklist.
+- [ ] With no app playing, Activity Monitor shows Boss Audio near idle (well under
+      1% CPU) and its footprint stays small over several minutes.
+- [ ] Play audio in three apps at different Volumes for several minutes: no
+      clicks, pops or dropouts, and the meters track independently.
+
+Core behaviour:
 
 - [ ] Launch: no Dock icon; menu-bar icon remains visible.
 - [ ] Click the icon: panel opens; click elsewhere: panel dismisses.

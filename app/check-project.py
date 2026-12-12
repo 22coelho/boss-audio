@@ -32,6 +32,7 @@ SHARED_SOURCES = {
     "Mixer.swift",
     "PanelPresentation.swift",
     "PermissionState.swift",
+    "RealtimeDSP.swift",
     "SystemSettings.swift",
 }
 

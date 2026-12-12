@@ -60,7 +60,6 @@ enum AudioAppGrouping {
         runningApp: (pid_t) -> RunningAppInfo?
     ) -> [AudibleApp] {
         struct Group {
-            let app: RunningAppInfo
             var objectIDs: [AudioObjectID]
             var isAudible: Bool
         }
@@ -80,13 +79,6 @@ enum AudioAppGrouping {
             let responsible = responsiblePID(process.pid)
             let owner = responsible > 0 ? responsible : process.pid
 
-            guard let app = runningApp(owner),
-                  !app.bundleID.isEmpty,
-                  app.bundleID != ownBundleID
-            else {
-                continue
-            }
-
             if var group = groups[owner] {
                 if !group.objectIDs.contains(process.objectID) {
                     group.objectIDs.append(process.objectID)
@@ -95,7 +87,6 @@ enum AudioAppGrouping {
                 groups[owner] = group
             } else {
                 groups[owner] = Group(
-                    app: app,
                     objectIDs: [process.objectID],
                     isAudible: process.isAudible
                 )
@@ -104,13 +95,20 @@ enum AudioAppGrouping {
 
         return groups
             .compactMap { pid, group -> AudibleApp? in
-                guard group.isAudible else { return nil }
+                // Only an Audible App needs its running-app identity and icon.
+                // Idle polls therefore do no LaunchServices work for apps that
+                // are not producing output.
+                guard group.isAudible,
+                      let app = runningApp(pid),
+                      !app.bundleID.isEmpty,
+                      app.bundleID != ownBundleID
+                else { return nil }
                 return AudibleApp(
                     id: pid,
-                    name: group.app.name,
-                    bundleID: group.app.bundleID,
+                    name: app.name,
+                    bundleID: app.bundleID,
                     processObjectIDs: group.objectIDs,
-                    icon: group.app.icon
+                    icon: app.icon
                 )
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

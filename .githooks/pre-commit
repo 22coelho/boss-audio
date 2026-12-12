@@ -1,5 +1,5 @@
 #!/bin/zsh
-# The repo's only real check: project membership plus the unit suite.
+# The repo's checks: project membership, the real-time lint and the unit suite.
 # Enable once per clone with: git config core.hooksPath .githooks
 set -euo pipefail
 

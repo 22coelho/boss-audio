@@ -32,9 +32,6 @@ struct MixerPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Boss Audio")
                     .font(.headline)
-                Text("Per-app volume, no extra install")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)

@@ -29,6 +29,14 @@ final class CoreAudioBackend: AudioBackend {
     /// true afterwards.
     private var isDiscovering = false
 
+    /// Poll cadence while at least one App is Audible. Fast enough that a row
+    /// appears and disappears promptly.
+    private static let activeDiscoveryInterval: TimeInterval = 0.5
+    /// Poll cadence while the mixer is idle. The HAL property reads are mach
+    /// round trips, so halving them when there is nothing to show keeps idle
+    /// CPU near zero; a newly playing App can wait one interval.
+    private static let idleDiscoveryInterval: TimeInterval = 1.0
+
     private struct EnvironmentListener {
         let objectID: AudioObjectID
         let address: AudioObjectPropertyAddress
@@ -128,12 +136,7 @@ final class CoreAudioBackend: AudioBackend {
         // A report can stop Discovery again (a Recovery that cannot rebuild).
         // Do not install a timer that would keep polling after that.
         guard isDiscovering else { return }
-
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.refreshAudibleApps()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        discoveryTimer = timer
+        scheduleDiscoveryPoll(after: nextDiscoveryInterval)
     }
 
     func stopDiscovery() {
@@ -141,6 +144,26 @@ final class CoreAudioBackend: AudioBackend {
         discoveryTimer?.invalidate()
         discoveryTimer = nil
         lastAudibleApps = nil
+    }
+
+    /// An idle mixer polls at half the active rate: the property reads are
+    /// synchronous HAL calls, and none of them can predict when an App starts
+    /// producing output without this poll.
+    private var nextDiscoveryInterval: TimeInterval {
+        (lastAudibleApps?.isEmpty ?? true)
+            ? Self.idleDiscoveryInterval
+            : Self.activeDiscoveryInterval
+    }
+
+    private func scheduleDiscoveryPoll(after interval: TimeInterval) {
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+            guard let self, self.isDiscovering else { return }
+            self.refreshAudibleApps()
+            guard self.isDiscovering else { return }
+            self.scheduleDiscoveryPoll(after: self.nextDiscoveryInterval)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        discoveryTimer = timer
     }
 
     // MARK: Channels

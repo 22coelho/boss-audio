@@ -36,6 +36,9 @@
 		AA0000000000000000000051 /* PanelPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002C /* PanelPresentation.swift */; };
 		AA0000000000000000000052 /* LaunchAtLoginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002D /* LaunchAtLoginTests.swift */; };
 		AA0000000000000000000053 /* PanelPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000002E /* PanelPresentationTests.swift */; };
+		AA0000000000000000000061 /* RealtimeDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000060 /* RealtimeDSP.swift */; };
+		AA0000000000000000000062 /* RealtimeDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000060 /* RealtimeDSP.swift */; };
+		AA0000000000000000000064 /* RealtimePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000063 /* RealtimePathTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -62,6 +65,8 @@
 		AA000000000000000000002C /* PanelPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPresentation.swift; sourceTree = "<group>"; };
 		AA000000000000000000002D /* LaunchAtLoginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLoginTests.swift; sourceTree = "<group>"; };
 		AA000000000000000000002E /* PanelPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPresentationTests.swift; sourceTree = "<group>"; };
+		AA0000000000000000000060 /* RealtimeDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimeDSP.swift; sourceTree = "<group>"; };
+		AA0000000000000000000063 /* RealtimePathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealtimePathTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +127,7 @@
 				AA0000000000000000000025 /* AudioApp.swift */,
 				AA0000000000000000000026 /* AudioChannel.swift */,
 				AA0000000000000000000027 /* GainSmoother.swift */,
+				AA0000000000000000000060 /* RealtimeDSP.swift */,
 				AA0000000000000000000028 /* AudioDiscovery.swift */,
 				AA000000000000000000002A /* Log.swift */,
 				AA000000000000000000002B /* LaunchAtLogin.swift */,
@@ -139,6 +145,7 @@
 				AA0000000000000000000029 /* ChannelTests.swift */,
 				AA000000000000000000002D /* LaunchAtLoginTests.swift */,
 				AA000000000000000000002E /* PanelPresentationTests.swift */,
+				AA0000000000000000000063 /* RealtimePathTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -249,6 +256,7 @@
 				AA0000000000000000000045 /* AudioApp.swift in Sources */,
 				AA0000000000000000000046 /* AudioChannel.swift in Sources */,
 				AA0000000000000000000047 /* GainSmoother.swift in Sources */,
+				AA0000000000000000000061 /* RealtimeDSP.swift in Sources */,
 				AA0000000000000000000048 /* AudioDiscovery.swift in Sources */,
 				AA000000000000000000004C /* Log.swift in Sources */,
 				AA000000000000000000004E /* LaunchAtLogin.swift in Sources */,
@@ -269,12 +277,14 @@
 				AA0000000000000000000044 /* SystemSettings.swift in Sources */,
 				AA0000000000000000000049 /* AudioApp.swift in Sources */,
 				AA000000000000000000004A /* GainSmoother.swift in Sources */,
+				AA0000000000000000000062 /* RealtimeDSP.swift in Sources */,
 				AA000000000000000000004D /* Log.swift in Sources */,
 				AA0000000000000000000050 /* LaunchAtLogin.swift in Sources */,
 				AA0000000000000000000051 /* PanelPresentation.swift in Sources */,
 				AA000000000000000000004B /* ChannelTests.swift in Sources */,
 				AA0000000000000000000052 /* LaunchAtLoginTests.swift in Sources */,
 				AA0000000000000000000053 /* PanelPresentationTests.swift in Sources */,
+				AA0000000000000000000064 /* RealtimePathTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
