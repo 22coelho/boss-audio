@@ -24,8 +24,11 @@ struct MixerPanel: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(systemName: PanelPresentation.brandSymbolName)
-                .font(.system(size: 22, weight: .semibold))
+            Image(PanelPresentation.brandAssetName)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
 

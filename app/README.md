@@ -59,6 +59,12 @@ to pointers and arithmetic (ADR-0008).
 The app is ad-hoc signed with the stable bundle ID `com.coelho22.boss-audio`.
 Keep that identifier fixed: TCC keys the System Audio Recording grant to it.
 
+Branding lives in `app/Assets.xcassets`: a template `MenuBarStar` shared by the
+menu bar and panel header, and the orange-gradient `AppIcon`. Both are generated
+from the same star path by `app/Assets/make-icons.swift`; the source artwork,
+license and regeneration steps are in `app/Assets/README.md` and the root
+`CREDITS.md`.
+
 ## Tests
 
 ```sh
@@ -191,8 +197,8 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 
 - **Pause** closes every Channel and stops discovery, so every App plays
   directly. No Tap, private Aggregate Device or IOProc survives, and nothing can
-  be left muted. The panel shows Paused, the menu-bar icon changes to
-  `waveform.slash`, and Master and the per-app Volume and mute are untouched.
+  be left muted. The panel shows Paused, the menu-bar star dims, and Master and
+  the per-app Volume and mute are untouched.
 - **Resume** restarts discovery. The first report recreates each Channel at its
   persisted Volume and mute and the current Master gain. Settings survive the
   Pause, the App quitting and a launch of Boss Audio, so a returning App comes
@@ -255,11 +261,11 @@ ports live in `app/Sources/AudioChannel.swift` and `app/Sources/AudioDiscovery.s
 
 ## Menu-bar icon, accessibility and Launch at Login
 
-- The menu-bar item is a template `waveform` symbol and stays present in every
-  state, including first run, Pause, Recovery and a silent mixer. While paused,
-  in Recovery or during an automatic re-gate it becomes `waveform.slash`, so the
-  difference is a shape rather than a tint. Its accessibility label is
-  “Boss Audio” or “Boss Audio, paused”.
+- The menu-bar item is a custom template star (`MenuBarStar`) and stays present
+  in every state, including first run, Pause, Recovery and a silent mixer. While
+  paused, in Recovery or during an automatic re-gate it dims to 45%, so the
+  difference does not rely on a tint alone. Its accessibility label is
+  “Boss Audio” or “Boss Audio, paused”. The panel header uses the same asset.
 - A muted Channel Row is marked three ways: the slashed speaker button, the word
   “Muted” inside the Volume capsule, and the tinted row. The word is the cue
   that survives greyscale and colour blindness.
@@ -360,8 +366,8 @@ Core behaviour:
 - [ ] Click the icon: panel opens; click elsewhere: panel dismisses.
 - [ ] With nothing playing, the menu-bar icon is still visible and the panel
       opens.
-- [ ] Press Pause: the menu-bar icon changes to the slashed waveform and the
-      panel still opens; Resume returns it to the plain waveform.
+- [ ] Press Pause: the menu-bar star dims and the panel still opens; Resume
+      restores it to full opacity.
 - [ ] First run: Launch at Login is off and System Settings › General › Login
       Items does not list Boss Audio.
 - [ ] Turn Launch at Login on: Boss Audio appears in Login Items and starts after

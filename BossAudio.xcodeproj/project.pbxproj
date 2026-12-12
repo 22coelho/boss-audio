@@ -39,12 +39,14 @@
 		AA0000000000000000000061 /* RealtimeDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000060 /* RealtimeDSP.swift */; };
 		AA0000000000000000000062 /* RealtimeDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000060 /* RealtimeDSP.swift */; };
 		AA0000000000000000000064 /* RealtimePathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000063 /* RealtimePathTests.swift */; };
+		AA0000000000000000000065 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000066 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000006 /* BossAudio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BossAudio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000007 /* BossAudioTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BossAudioTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA000000000000000000001A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA0000000000000000000066 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA000000000000000000001B /* AudioBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioBackend.swift; sourceTree = "<group>"; };
 		AA000000000000000000001C /* PermissionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionState.swift; sourceTree = "<group>"; };
 		AA000000000000000000001D /* Mixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mixer.swift; sourceTree = "<group>"; };
@@ -109,6 +111,7 @@
 			children = (
 				AA0000000000000000000009 /* Sources */,
 				AA000000000000000000000A /* Tests */,
+				AA0000000000000000000066 /* Assets.xcassets */,
 				AA000000000000000000001A /* Info.plist */,
 			);
 			path = app;
@@ -229,6 +232,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA0000000000000000000065 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -339,6 +343,7 @@
 		AA0000000000000000000010 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -360,6 +365,7 @@
 		AA0000000000000000000011 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;

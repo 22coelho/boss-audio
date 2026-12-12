@@ -38,17 +38,18 @@ struct BossAudioApp: App {
         MenuBarExtra {
             MixerPanel(mixer: mixer, launchAtLogin: launchAtLogin)
         } label: {
-            // A template symbol keeps the item visible in either menu-bar
-            // appearance; the slashed waveform is the unmistakable paused
-            // state.
-            Image(
-                systemName: PanelPresentation.menuBarSymbolName(
-                    isSuspended: mixer.isSuspended
+            // A template asset keeps the star visible in either menu-bar
+            // appearance. Paused dims the same star; the accessibility label
+            // carries the state in words.
+            Image(PanelPresentation.brandAssetName)
+                .renderingMode(.template)
+                .opacity(
+                    PanelPresentation.menuBarIconOpacity(
+                        isSuspended: mixer.isSuspended
+                    )
                 )
-            )
-            .symbolRenderingMode(.monochrome)
-            .help(menuBarAccessibilityLabel)
-            .accessibilityLabel(menuBarAccessibilityLabel)
+                .help(menuBarAccessibilityLabel)
+                .accessibilityLabel(menuBarAccessibilityLabel)
         }
         .menuBarExtraStyle(.window)
     }

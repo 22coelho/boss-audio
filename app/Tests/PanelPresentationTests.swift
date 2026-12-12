@@ -1,12 +1,17 @@
 import XCTest
 
 final class PanelPresentationTests: XCTestCase {
-    func testPausedMenuBarIconIsDistinctAndAnnounced() {
-        let active = PanelPresentation.menuBarSymbolName(isSuspended: false)
-        let paused = PanelPresentation.menuBarSymbolName(isSuspended: true)
-
-        XCTAssertNotEqual(active, paused)
-        XCTAssertTrue(paused.contains("slash"))
+    func testPausedMenuBarIconIsDimmedAndAnnounced() {
+        XCTAssertEqual(PanelPresentation.brandAssetName, "MenuBarStar")
+        XCTAssertEqual(
+            PanelPresentation.menuBarIconOpacity(isSuspended: false),
+            1
+        )
+        XCTAssertEqual(
+            PanelPresentation.menuBarIconOpacity(isSuspended: true),
+            0.45,
+            accuracy: 0.0001
+        )
         XCTAssertEqual(
             PanelPresentation.menuBarAccessibilityLabel(isSuspended: false),
             "Boss Audio"

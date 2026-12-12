@@ -2,11 +2,15 @@ import Foundation
 
 /// Pure presentation strings shared by the panel and the menu-bar item.
 enum PanelPresentation {
-    /// The brand symbol, also the active menu-bar item.
-    static let brandSymbolName = "waveform"
+    /// The custom template star, used by both the panel header and the
+    /// menu-bar item. A template asset lets macOS tint the item for light,
+    /// dark and high-contrast menu bars.
+    static let brandAssetName = "MenuBarStar"
 
-    static func menuBarSymbolName(isSuspended: Bool) -> String {
-        isSuspended ? "waveform.slash" : brandSymbolName
+    /// Paused keeps the same star and dims it instead of swapping to a second
+    /// drawing. VoiceOver still supplies the explicit paused state.
+    static func menuBarIconOpacity(isSuspended: Bool) -> Double {
+        isSuspended ? 0.45 : 1
     }
 
     static func menuBarAccessibilityLabel(isSuspended: Bool) -> String {
